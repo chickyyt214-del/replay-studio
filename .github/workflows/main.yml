@@ -1,0 +1,33 @@
+name: Build
+
+on: [push, pull_request]
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            args: -G "Visual Studio 17 2022" -A Win32
+          - name: MacOS
+            os: macos-14
+          - name: Android64
+            os: ubuntu-latest
+            ndk: r26d
+            android: 64
+          - name: Android32
+            os: ubuntu-latest
+            ndk: r26d
+            android: 32
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: geode-sdk/build-geode-mod@main
+        with:
+          ndk: ${{ matrix.ndk }}
+          android: ${{ matrix.android }}
+          args: ${{ matrix.args }}
