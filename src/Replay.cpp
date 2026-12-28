@@ -96,7 +96,7 @@ void applyIcon(PlayerObject* p, int mode) {
 
 // One replay per level. Online/main levels only have a stable ID.
 static std::filesystem::path replayPath(int levelID) {
-    return (Mod::get()->getSaveDir() / fmt::format("{}.rstudio", levelID)).native();
+    return Mod::get()->getSaveDir() / fmt::format("{}.rstudio", levelID);
 }
 
 void saveReplay(int levelID) {

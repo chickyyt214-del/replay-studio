@@ -20,11 +20,11 @@ class $modify(StudioPlayLayer, PlayLayer) {
         CCDrawNode* hitboxes = nullptr;
     };
 
-    bool init(GJGameLevel* level, bool dontCreateObjects) {
+    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
         auto& s = Session::get();
         s.recording = s.replaying = false;
         s.frames.clear();
-        if (!PlayLayer::init(level, dontCreateObjects)) return false;
+        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
         loadReplay(level->m_levelID.value());
 
         auto draw = CCDrawNode::create();
@@ -33,16 +33,16 @@ class $modify(StudioPlayLayer, PlayLayer) {
         return true;
     }
 
-    void studioStartRec() {
+    void startRecording() {
         auto& s = Session::get();
-        studioStopReplay();
+        stopReplay();
         s.frames.clear();
         this->resetLevel();
         s.recording = true;
         notify("Recording");
     }
 
-    void studioStopRec() {
+    void stopRecording() {
         auto& s = Session::get();
         if (!s.recording) return;
         s.recording = false;
@@ -50,9 +50,9 @@ class $modify(StudioPlayLayer, PlayLayer) {
         notify("Recording saved");
     }
 
-    void studioStartReplay() {
+    void startReplay() {
         auto& s = Session::get();
-        studioStopRec();
+        stopRecording();
         if (s.frames.empty()) return notify("Record something first");
         // Test mode stays on until you leave, so replays never save progress
         m_isTestMode = true;
@@ -63,7 +63,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         s.songPending = s.songID != 0;
     }
 
-    void studioStopReplay() {
+    void stopReplay() {
         auto& s = Session::get();
         if (!s.replaying) return;
         s.replaying = false;
@@ -163,18 +163,18 @@ class $modify(StudioPlayLayer, PlayLayer) {
         // Replayed players follow the recording, so they can't die
         if (Session::get().replaying && object != m_anticheatSpike) return;
         PlayLayer::destroyPlayer(player, object);
-        if (object != m_anticheatSpike && player->m_isDead) studioStopRec();
+        if (object != m_anticheatSpike && player->m_isDead) stopRecording();
     }
 
     void levelComplete() {
         if (Session::get().replaying) return;
-        studioStopRec();
+        stopRecording();
         PlayLayer::levelComplete();
     }
 
     void onQuit() {
         auto& s = Session::get();
-        studioStopRec();
+        stopRecording();
         s.replaying = false;
         PlayLayer::onQuit();
     }
@@ -212,15 +212,15 @@ class $modify(StudioPauseLayer, PauseLayer) {
         add(s.recording ? "Stop Rec" : "Record", [this, layer] {
             bool was = Session::get().recording;
             this->onResume(nullptr);
-            was ? layer->studioStopRec() : layer->studioStartRec();
+            was ? layer->stopRecording() : layer->startRecording();
         });
         add("Replay", [this, layer] {
             this->onResume(nullptr);
-            layer->studioStartReplay();
+            layer->startReplay();
         });
         if (s.replaying) add("Exit", [this, layer] {
             this->onResume(nullptr);
-            layer->studioStopReplay();
+            layer->stopReplay();
         });
         add("Studio", [] { StudioPopup::create()->show(); });
     }
