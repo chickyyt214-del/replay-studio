@@ -1,15 +1,10 @@
 # Replay Studio (Geode mod)
 
 ## Build
-Option A (your PC): install the Geode CLI and SDK (6.1.0 or newer), a C++23 compiler and CMake, then:
-
-    geode sdk install-binaries
-    geode build
-
-Option B (no setup): push this folder to a GitHub repo, open the Actions tab,
-and download the built `.geode` file from the finished run.
-
-Put the `.geode` file in your Geometry Dash `geode/mods` folder.
+To install it you need Geode installed.
+Go to the releases page and download the latest version.
+Put the geode file you just downloaded in your mods folder, useally found in Geometry Dash/geode/mods
+Have GD closed when you put the mod in the mods folder.
 
 ## Use
 1. Pause, press **Record** (the level restarts). It saves when you die, finish, quit or press **Stop Rec**.
