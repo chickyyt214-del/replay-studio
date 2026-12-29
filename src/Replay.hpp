@@ -19,13 +19,30 @@ struct Frame {
 struct Session {
     bool recording = false;
     bool replaying = false;
-    bool hitboxes = false;
+    int hitboxMode = -1;          // -1 auto, 0 off, 1 built-in, 2 QOLMod
     bool songPending = false;
     bool iconsDirty = true;
-    bool finished = false;
+    bool playing = true;
+    bool exitRequested = false;
+    double cursor = 0;            // playback position in seconds
+    float speed = 1.f;
+    std::vector<Frame> original;  // for undoing a trim
     int songID = 0;               // 0 = level's own song
     std::array<int, 8> icons{};   // 0 = your normal icon
     std::vector<Frame> frames;
+    std::vector<Frame> attempt;    // attempt being played right now
+    std::vector<Frame> lastAttempt;
+    bool attemptDone = false;      // set after death or completion until reset
+
+    void commitAttempt() {
+        if (!attempt.empty()) lastAttempt = std::move(attempt);
+        attempt.clear();
+    }
+    void finishAttempt() {
+        commitAttempt();
+        attemptDone = true;
+    }
+    int hitboxes() const;
 
     static Session& get();
 };
@@ -36,4 +53,8 @@ void applyIcon(PlayerObject* player, int mode);
 int normalIcon(int mode);
 IconType iconType(int mode);
 void saveReplay(int levelID);
+void seekReplay(double time, bool reset);
 bool loadReplay(int levelID);
+bool hasQOLMod();
+bool writeReplay(std::filesystem::path const& path, int levelID, std::vector<Frame> const& frames);
+bool readReplay(std::filesystem::path const& path, int levelID, std::vector<Frame>& frames);

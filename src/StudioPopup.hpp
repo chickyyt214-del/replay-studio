@@ -2,20 +2,18 @@
 #include <Geode/Geode.hpp>
 #include <Geode/ui/Popup.hpp>
 
+class Slider;
+
 class StudioPopup : public geode::Popup {
-protected:
-    cocos2d::CCLabelBMFont* m_hitboxLabel = nullptr;
-    cocos2d::CCLabelBMFont* m_songLabel = nullptr;
-    cocos2d::CCLabelBMFont* m_modeLabel = nullptr;
-    cocos2d::CCLabelBMFont* m_iconLabel = nullptr;
-    int m_mode = 0;
+    Slider* m_slider = nullptr;
+    cocos2d::CCLabelBMFont* m_info = nullptr;
+    double m_in = 0, m_out = 0;
 
-    bool init();
-    cocos2d::CCLabelBMFont* addRow(float y, geode::Function<void(int)> onStep);
-    void refresh();
-    void stepSong(int dir);
-    void stepIcon(int dir);
-
+    void onSlider(cocos2d::CCObject*);
+    void update(float dt) override;
+    void onClose(cocos2d::CCObject*) override;
 public:
+    bool init();
+    void show() override;
     static StudioPopup* create();
 };
