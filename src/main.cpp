@@ -40,16 +40,16 @@ class $modify(StudioPlayLayer, PlayLayer) {
         return true;
     }
 
-    void startRecording() {
+    void rs_startRecording() {
         auto& s = Session::get();
-        stopReplay();
+        rs_stopReplay();
         s.frames.clear();
         this->resetLevel();
         s.recording = true;
         notify("Recording");
     }
 
-    void stopRecording() {
+    void rs_stopRecording() {
         auto& s = Session::get();
         if (!s.recording) return;
         s.recording = false;
@@ -57,22 +57,22 @@ class $modify(StudioPlayLayer, PlayLayer) {
         notify("Recording saved");
     }
 
-    void openStudio() {
-        startReplay();
+    void rs_openStudio() {
+        rs_startReplay();
         if (Session::get().replaying) StudioPopup::create()->show();
     }
 
-    void clipLastAttempt() {
+    void rs_clipLastAttempt() {
         auto& s = Session::get();
-        stopRecording();
-        stopReplay();
+        rs_stopRecording();
+        rs_stopReplay();
         // No finished attempt yet: clip what you have played so far
         auto const& clip = s.lastAttempt.empty() ? s.attempt : s.lastAttempt;
         if (clip.empty()) return notify("Nothing to clip yet");
         s.frames = clip;
         s.original.clear();
         saveReplay(m_level->m_levelID.value());
-        openStudio();
+        rs_openStudio();
     }
 
     void resetLevel() {
@@ -82,9 +82,9 @@ class $modify(StudioPlayLayer, PlayLayer) {
         PlayLayer::resetLevel();
     }
 
-    void startReplay() {
+    void rs_startReplay() {
         auto& s = Session::get();
-        stopRecording();
+        rs_stopRecording();
         if (s.frames.empty()) return notify("Record something first");
         // Test mode stays on until you leave, so replays never save progress
         m_isTestMode = true;
@@ -99,7 +99,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         this->resetLevel();
     }
 
-    void stopReplay() {
+    void rs_stopReplay() {
         auto& s = Session::get();
         if (!s.replaying) return;
         s.replaying = false;
@@ -116,11 +116,11 @@ class $modify(StudioPlayLayer, PlayLayer) {
         this->resetLevel();
     }
 
-    void playbackStep() {
+    void rs_playbackStep() {
         auto& s = Session::get();
         if (s.exitRequested) {
             s.exitRequested = false;
-            return stopReplay();
+            return rs_stopReplay();
         }
         double end = s.frames.back().time;
         if (s.playing) s.cursor = std::min(end, s.cursor + CCDirector::sharedDirector()->getDeltaTime() * s.speed);
@@ -153,26 +153,26 @@ class $modify(StudioPlayLayer, PlayLayer) {
         audio->m_backgroundMusicChannel->setPitch(s.speed);
     }
 
-    void drawQuad(CCPoint center, float w, float h, float degrees, ccColor4F color) {
+    void rs_drawQuad(CCPoint center, float w, float h, float degrees, ccColor4F color) {
         float angle = -degrees * 0.0174533f, c = std::cos(angle), n = std::sin(angle);
         CCPoint v[4] = {{-w / 2, -h / 2}, {w / 2, -h / 2}, {w / 2, h / 2}, {-w / 2, h / 2}};
         for (auto& p : v) p = center + ccp(p.x * c - p.y * n, p.x * n + p.y * c);
         m_fields->hitboxes->drawPolygon(v, 4, {0, 0, 0, 0}, .5f, color);
     }
 
-    void drawBox(CCRect const& r, ccColor4F color) {
-        drawQuad({r.getMidX(), r.getMidY()}, r.size.width, r.size.height, 0, color);
+    void rs_drawBox(CCRect const& r, ccColor4F color) {
+        rs_drawQuad({r.getMidX(), r.getMidY()}, r.size.width, r.size.height, 0, color);
     }
 
-    void drawPlayer(PlayerObject* p) {
+    void rs_drawPlayer(PlayerObject* p) {
         auto r = p->getObjectRect();
         CCPoint mid{r.getMidX(), r.getMidY()};
-        drawQuad(mid, r.size.width, r.size.height, p->getRotation(), {.55f, 0, 0, 1});  // rotates
-        drawBox(r, {1, 0, 0, 1});                                                      // never rotates
-        drawQuad(mid, r.size.width * .3f, r.size.height * .3f, 0, {0, .2f, 1, 1});
+        rs_drawQuad(mid, r.size.width, r.size.height, p->getRotation(), {.55f, 0, 0, 1});  // rotates
+        rs_drawBox(r, {1, 0, 0, 1});                                                      // never rotates
+        rs_drawQuad(mid, r.size.width * .3f, r.size.height * .3f, 0, {0, .2f, 1, 1});
     }
 
-    void drawHitboxes() {
+    void rs_drawHitboxes() {
         auto draw = m_fields->hitboxes;
         draw->clear();
         if (!Session::get().replaying || !Session::get().hitboxes) return;
@@ -198,16 +198,16 @@ class $modify(StudioPlayLayer, PlayLayer) {
                 }
                 draw->drawPolygon(v, 24, {0, 0, 0, 0}, .5f, color);
             }
-            else drawBox(obj->getObjectRect(), color);
+            else rs_drawBox(obj->getObjectRect(), color);
         }
-        drawPlayer(m_player1);
-        if (m_player2 && m_player2->isVisible()) drawPlayer(m_player2);
+        rs_drawPlayer(m_player1);
+        if (m_player2 && m_player2->isVisible()) rs_drawPlayer(m_player2);
     }
 
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
         auto& s = Session::get();
-        if (s.replaying) playbackStep();
+        if (s.replaying) rs_playbackStep();
         else if (!s.attemptDone && m_gameState.m_levelTime > 0 && !m_player1->m_isDead) {
             Frame f;
             f.time = m_gameState.m_levelTime;
@@ -217,7 +217,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
             if (s.attempt.size() < 2'000'000) s.attempt.push_back(f);
             if (s.recording && s.frames.size() < 2'000'000) s.frames.push_back(f);
         }
-        if (m_fields->hitboxes) drawHitboxes();
+        if (m_fields->hitboxes) rs_drawHitboxes();
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
@@ -226,20 +226,20 @@ class $modify(StudioPlayLayer, PlayLayer) {
         PlayLayer::destroyPlayer(player, object);
         if (object != m_anticheatSpike && player->m_isDead) {
             Session::get().finishAttempt();
-            stopRecording();
+            rs_stopRecording();
         }
     }
 
     void levelComplete() {
         if (Session::get().replaying) return;
         Session::get().finishAttempt();
-        stopRecording();
+        rs_stopRecording();
         PlayLayer::levelComplete();
     }
 
     void onQuit() {
         auto& s = Session::get();
-        stopRecording();
+        rs_stopRecording();
         s.replaying = false;
         PlayLayer::onQuit();
     }
@@ -279,22 +279,22 @@ class $modify(StudioPauseLayer, PauseLayer) {
             auto game = layer;
             bool was = Session::get().recording;
             this->onResume(nullptr);
-            was ? game->stopRecording() : game->startRecording();
+            was ? game->rs_stopRecording() : game->rs_startRecording();
         });
         add("Clip Last", [this, layer] {
             auto game = layer;
             this->onResume(nullptr);
-            game->clipLastAttempt();
+            game->rs_clipLastAttempt();
         });
         add("Studio", [this, layer] {
             auto game = layer;
             this->onResume(nullptr);
-            game->openStudio();
+            game->rs_openStudio();
         });
         if (s.replaying) add("Exit", [this, layer] {
             auto game = layer;
             this->onResume(nullptr);
-            game->stopReplay();
+            game->rs_stopReplay();
         });
     }
 };
