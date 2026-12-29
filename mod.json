@@ -8,7 +8,7 @@
     },
     "id": "kubbelina.replay-studio",
     "name": "Replay Studio",
-    "version": "v1.3.2",
+    "version": "v1.4.0",
     "developer": "Kubbelina",
     "description": "Record an attempt, then replay it with hitboxes, different saved songs and different icons.",
     "settings": {
@@ -78,6 +78,11 @@
             "default": 1.0,
             "min": 0.1,
             "max": 10.0
+        },
+        "mic-record": {
+            "type": "bool",
+            "name": "Record mic while playing (click sounds, Windows)",
+            "default": false
         }
     }
 }
