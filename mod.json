@@ -3,7 +3,7 @@
     "gd": { "win": "2.2091", "android": "2.2091", "mac": "2.2091", "ios": "2.2091" },
     "id": "yourname.replay-studio",
     "name": "Replay Studio",
-    "version": "v1.1.0",
+    "version": "v1.2.0",
     "developer": "Kubbelina",
     "description": "Record an attempt, then replay it with hitboxes, different saved songs and different icons."
 }
