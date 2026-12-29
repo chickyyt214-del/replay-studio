@@ -91,13 +91,13 @@ struct Mic {
     }
     // A copy that only holds what was recorded, so many attempts fit in memory
     Mic compact() {
-        Mic small;
+        Mic trimmed;
         stop();
-        if (!sound || length <= 0) return small;
+        if (!sound || length <= 0) return trimmed;
         int channels = 1, bits = 16;
         sound->getFormat(nullptr, nullptr, &channels, &bits);
         unsigned int bytes = static_cast<unsigned int>(length * rate) * channels * bits / 8;
-        if (bytes == 0) return small;
+        if (bytes == 0) return trimmed;
 
         FMOD_CREATESOUNDEXINFO info{};
         info.cbsize = sizeof(info);
@@ -107,8 +107,8 @@ struct Mic {
         info.length = bytes;
         FMOD::Sound* made = nullptr;
         auto system = FMODAudioEngine::sharedEngine()->m_system;
-        if (system->createSound(nullptr, FMOD_OPENUSER | FMOD_LOOP_OFF, &info, &made) != FMOD_OK) return small;
-        small.sound = std::shared_ptr<FMOD::Sound>(made, [](FMOD::Sound* s) { s->release(); });
+        if (system->createSound(nullptr, FMOD_OPENUSER | FMOD_LOOP_OFF, &info, &made) != FMOD_OK) return trimmed;
+        trimmed.sound = std::shared_ptr<FMOD::Sound>(made, [](FMOD::Sound* s) { s->release(); });
 
         void *from = nullptr, *from2 = nullptr, *to = nullptr, *to2 = nullptr;
         unsigned int got = 0, got2 = 0, room = 0, room2 = 0;
@@ -118,11 +118,11 @@ struct Mic {
             made->unlock(to, to2, room, room2);
         }
         sound->unlock(from, from2, got, got2);
-        small.rate = rate;
-        small.start = start;
-        small.length = length;
-        small.gaps = gaps;
-        return small;
+        trimmed.rate = rate;
+        trimmed.start = start;
+        trimmed.length = length;
+        trimmed.gaps = gaps;
+        return trimmed;
     }
     void copy(Mic const& other) {
         halt();
