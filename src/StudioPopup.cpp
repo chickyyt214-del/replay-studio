@@ -24,17 +24,23 @@ static file::FilePickOptions pickOptions() {
     return options;
 }
 
+// The picker returns asp::fs::Path, which holds UTF-8 text
+static std::filesystem::path toStdPath(auto const& picked) {
+    std::string text(picked.string());
+    return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
 static void exportReplay() {
     auto frames = Session::get().frames;
     int level = currentLevel();
     if (frames.empty()) return toast("Record or clip something first");
     async::spawn(
         file::pick(file::PickMode::SaveFile, pickOptions()),
-        [frames = std::move(frames), level](Result<std::optional<std::filesystem::path>> result) {
+        [frames = std::move(frames), level](auto result) {
             if (result.isErr()) return toast("Could not open the file picker");
             auto chosen = result.unwrap();
             if (!chosen) return;
-            auto path = *chosen;
+            auto path = toStdPath(*chosen);
             if (path.extension().empty()) path += ".rstudio";
             toast(writeReplay(path, level, frames) ? "File saved" : "Could not save file");
         }
@@ -45,13 +51,13 @@ static void importReplay() {
     int level = currentLevel();
     async::spawn(
         file::pick(file::PickMode::OpenFile, pickOptions()),
-        [level](Result<std::optional<std::filesystem::path>> result) {
+        [level](auto result) {
             if (result.isErr()) return toast("Could not open the file picker");
             auto chosen = result.unwrap();
             if (!chosen || currentLevel() != level) return;
             auto& s = Session::get();
             if (s.recording) return toast("Stop recording first");
-            toast(readReplay(*chosen, level, s.frames)
+            toast(readReplay(toStdPath(*chosen), level, s.frames)
                 ? "Loaded" : "Bad file or different level");
             s.original.clear();
             seekReplay(0, true);
