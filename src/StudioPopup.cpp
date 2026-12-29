@@ -30,11 +30,11 @@ static void exportReplay() {
     if (frames.empty()) return toast("Record or clip something first");
     async::spawn(
         file::pick(file::PickMode::SaveFile, pickOptions()),
-        [frames = std::move(frames), level](Result<std::optional<std::filesystem::path>> result) {
+        [frames = std::move(frames), level](auto result) {
             if (result.isErr()) return toast("Could not open the file picker");
             auto chosen = result.unwrap();
             if (!chosen) return;
-            auto path = *chosen;
+            auto path = toStdPath(*chosen);
             if (path.extension().empty()) path += ".rstudio";
             toast(writeReplay(path, level, frames) ? "File saved" : "Could not save file");
         }
@@ -45,13 +45,13 @@ static void importReplay() {
     int level = currentLevel();
     async::spawn(
         file::pick(file::PickMode::OpenFile, pickOptions()),
-        [level](Result<std::optional<std::filesystem::path>> result) {
+        [level](auto result) {
             if (result.isErr()) return toast("Could not open the file picker");
             auto chosen = result.unwrap();
             if (!chosen || currentLevel() != level) return;
             auto& s = Session::get();
             if (s.recording) return toast("Stop recording first");
-            toast(readReplay(*chosen, level, s.frames)
+            toast(readReplay(toStdPath(*chosen), level, s.frames)
                 ? "Loaded" : "Bad file or different level");
             s.original.clear();
             seekReplay(0, true);
@@ -61,6 +61,7 @@ static void importReplay() {
 
 #include <Geode/binding/SimplePlayer.hpp>
 #include "Mic.hpp"
+#include <Geode/ui/GeodeUI.hpp>
 #include <Geode/binding/PlatformToolbox.hpp>
 
 static void addButton(CCMenu* menu, char const* text, float x, float y, geode::Function<void()> action) {
@@ -180,6 +181,14 @@ public:
 };
 
 static constexpr float LEFT = 60.f, WIDTH = 365.f;
+static constexpr float PREVIEW = .52f, LIFT = 74.f;  // size and height of the video window
+
+static void shrinkGame(float scale, float lift) {
+    if (auto game = PlayLayer::get()) {
+        game->setScale(scale);
+        game->setPosition({0, lift});
+    }
+}
 
 StudioPopup* StudioPopup::create() {
     return make<StudioPopup>();
@@ -189,7 +198,25 @@ bool StudioPopup::init() {
     if (!Popup::init(440.f, 170.f)) return false;
     m_noElasticity = true;
     auto win = CCDirector::sharedDirector()->getWinSize();
-    m_mainLayer->setPositionY(m_mainLayer->getPositionY() - win.height / 2 + 90.f);
+    m_mainLayer->setScale(.85f);
+    m_mainLayer->setPositionY(m_mainLayer->getPositionY() - win.height / 2 + 75.f);
+
+    // Cover everything outside the video window
+    auto frame = CCDrawNode::create();
+    float w = win.width * PREVIEW, h = win.height * PREVIEW;
+    float x1 = (win.width - w) / 2, x2 = x1 + w;
+    float y1 = win.height / 2 + LIFT - h / 2, y2 = y1 + h;
+    auto cover = [frame](float left, float bottom, float right, float top) {
+        CCPoint v[] = {{left, bottom}, {right, bottom}, {right, top}, {left, top}};
+        ccColor4F dark{.1f, .1f, .12f, 1};
+        frame->drawPolygon(v, 4, dark, 0, dark);
+    };
+    cover(0, 0, win.width, y1);
+    cover(0, y2, win.width, win.height);
+    cover(0, y1, x1, y2);
+    cover(x2, y1, win.width, y2);
+    this->addChild(frame, -1);
+    shrinkGame(PREVIEW, LIFT);
 
     auto label = [this](char const* text, float x, float y) {
         auto node = CCLabelBMFont::create(text, "bigFont.fnt");
@@ -204,7 +231,14 @@ bool StudioPopup::init() {
     m_tracks = CCDrawNode::create();
     m_mainLayer->addChild(m_tracks, 1);
     m_song = label("", 242, 110);
-    label("Space play  I in  O out  X trim  Z undo  M mic  arrows 1s", 220, 10);
+    label("Gear: settings and keys", 220, 10);
+    auto gear = CCSprite::createWithSpriteFrameName("GJ_optionsBtn_001.png");
+    gear->setScale(.35f);
+    auto gearButton = CCMenuItemExt::createSpriteExtra(gear, [](auto) {
+        openSettingsPopup(Mod::get());
+    });
+    gearButton->setPosition({395.f, 14.f});
+    m_buttonMenu->addChild(gearButton);
 
     auto row = [this](char const* text, float x, float y, geode::Function<void()> f) {
         addButton(m_buttonMenu, text, x, y, std::move(f));
@@ -275,8 +309,8 @@ void StudioPopup::key(int action) {
             saveReplay(currentLevel());
             seekReplay(0, true);
             break;
-        case 5: seekReplay(s.cursor - 1, false); break;
-        case 6: seekReplay(s.cursor + 1, false); break;
+        case 5: seekReplay(s.cursor - Mod::get()->getSettingValue<double>("step-seconds"), false); break;
+        case 6: seekReplay(s.cursor + Mod::get()->getSettingValue<double>("step-seconds"), false); break;
         case 7:
             if (mic.recording) {
                 mic.stop();
@@ -315,6 +349,7 @@ void StudioPopup::ccTouchMoved(CCTouch* touch, CCEvent*) {
 void StudioPopup::update(float) {
     auto& s = Session::get();
     auto& mic = Mic::get();
+    shrinkGame(PREVIEW, LIFT);
     if (s.frames.empty()) return;
     double start = s.frames.front().time, length = std::max(.001, s.frames.back().time - start);
     if (mic.recording && !s.playing) mic.stop();
@@ -352,6 +387,7 @@ void StudioPopup::onClose(CCObject* sender) {
     Mic::get().stop();
     Mic::get().halt();
     s_open = nullptr;
+    shrinkGame(1.f, 0.f);
     PlatformToolbox::hideCursor();
     Popup::onClose(sender);
 }
