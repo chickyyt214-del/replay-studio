@@ -1,6 +1,8 @@
 #include "Replay.hpp"
 #include <fstream>
 #include <cmath>
+#include <algorithm>
+#include <Geode/binding/PlayLayer.hpp>
 
 using namespace geode::prelude;
 
@@ -99,24 +101,59 @@ static std::filesystem::path replayPath(int levelID) {
     return (Mod::get()->getSaveDir() / fmt::format("{}.rstudio", levelID)).native();
 }
 
+bool writeReplay(std::filesystem::path const& path, int levelID, std::vector<Frame> const& frames) {
+    std::ofstream out(path, std::ios::binary);
+    uint32_t magic = 0x31545352, count = frames.size();  // "RST1"
+    out.write(reinterpret_cast<char const*>(&magic), sizeof(magic));
+    out.write(reinterpret_cast<char const*>(&levelID), sizeof(levelID));
+    out.write(reinterpret_cast<char const*>(&count), sizeof(count));
+    out.write(reinterpret_cast<char const*>(frames.data()), count * sizeof(Frame));
+    out.close();
+    return !out.fail();
+}
+
+bool readReplay(std::filesystem::path const& path, int levelID, std::vector<Frame>& frames) {
+    std::ifstream in(path, std::ios::binary);
+    uint32_t magic = 0, count = 0;
+    int id = 0;
+    in.read(reinterpret_cast<char*>(&magic), sizeof(magic));
+    in.read(reinterpret_cast<char*>(&id), sizeof(id));
+    in.read(reinterpret_cast<char*>(&count), sizeof(count));
+    if (!in || magic != 0x31545352 || id != levelID) return false;
+    if (count == 0 || count > 2'000'000) return false;
+    std::vector<Frame> loaded(count);
+    if (!in.read(reinterpret_cast<char*>(loaded.data()), count * sizeof(Frame))) return false;
+    frames = std::move(loaded);
+    return true;
+}
+
 void saveReplay(int levelID) {
     auto& frames = Session::get().frames;
     if (levelID <= 0 || frames.empty()) return;  // local levels stay in memory
-    std::ofstream out(replayPath(levelID), std::ios::binary);
-    uint32_t count = frames.size();
-    out.write(reinterpret_cast<char const*>(&count), sizeof(count));
-    out.write(reinterpret_cast<char const*>(frames.data()), count * sizeof(Frame));
-    if (!out) log::error("Could not save replay");
+    if (!writeReplay(replayPath(levelID), levelID, frames)) log::error("Could not save replay");
 }
 
 bool loadReplay(int levelID) {
-    if (levelID <= 0) return false;
-    std::ifstream in(replayPath(levelID), std::ios::binary);
-    uint32_t count = 0;
-    if (!in.read(reinterpret_cast<char*>(&count), sizeof(count))) return false;
-    if (count == 0 || count > 2'000'000) return false;
-    std::vector<Frame> frames(count);
-    if (!in.read(reinterpret_cast<char*>(frames.data()), count * sizeof(Frame))) return false;
-    Session::get().frames = std::move(frames);
-    return true;
+    return levelID > 0 && readReplay(replayPath(levelID), levelID, Session::get().frames);
+}
+
+void seekReplay(double time, bool reset) {
+    auto& s = Session::get();
+    auto layer = PlayLayer::get();
+    if (!layer || s.frames.empty()) return;
+    bool back = time < s.cursor;
+    s.cursor = std::clamp(time, s.frames.front().time, s.frames.back().time);
+    // Going backwards needs a reset so level triggers start over
+    if (reset || back) layer->resetLevel();
+    s.iconsDirty = true;
+    s.songPending = true;
+}
+
+bool hasQOLMod() {
+    return Loader::get()->isModLoaded("thesillydoggo.qolmod");
+}
+
+int Session::hitboxes() const {
+    if (hitboxMode >= 0) return hitboxMode;
+    return hasQOLMod() ? 2 : 1;
 }
