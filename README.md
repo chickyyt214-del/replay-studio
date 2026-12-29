@@ -17,3 +17,5 @@ Have GD closed when you put the mod in the mods folder.
 - One recording per level (local/editor levels are not saved to disk).
 - Replays follow recorded positions; moving triggers may not look identical.
 - Hitboxes for rotated objects are drawn as upright boxes; slopes as rectangles.
+
+Check out my website https://replay-studio63.lovable.app/
