@@ -6,9 +6,9 @@
         "mac": "2.2091",
         "ios": "2.2091"
     },
-    "id": "Kubbelina.replay-studio",
+    "id": "kubbelina.replay-studio",
     "name": "Replay Studio",
-    "version": "v1.3.1",
+    "version": "v1.3.2",
     "developer": "Kubbelina",
     "description": "Record an attempt, then replay it with hitboxes, different saved songs and different icons.",
     "settings": {
