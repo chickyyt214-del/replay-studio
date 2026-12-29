@@ -15,7 +15,7 @@ class StudioPopup : public geode::Popup {
     bool scrub(cocos2d::CCTouch*, bool dragging);
 public:
     static inline StudioPopup* s_open = nullptr;
-    bool init();
+    bool init() override;
     void show() override;
     static StudioPopup* create();
     void key(int action);  // 0 play, 1 in, 2 out, 3 trim, 4 undo, 5 back, 6 forward, 7 mic
