@@ -98,7 +98,7 @@ void applyIcon(PlayerObject* p, int mode) {
 
 // One replay per level. Online/main levels only have a stable ID.
 static std::filesystem::path replayPath(int levelID) {
-    return (Mod::get()->getSaveDir() / fmt::format("{}.rstudio", levelID)).native();
+    return Mod::get()->getSaveDir() / fmt::format("{}.rstudio", levelID);
 }
 
 bool writeReplay(std::filesystem::path const& path, int levelID, std::vector<Frame> const& frames) {
@@ -149,11 +149,3 @@ void seekReplay(double time, bool reset) {
     s.songPending = true;
 }
 
-bool hasQOLMod() {
-    return Loader::get()->isModLoaded("thesillydoggo.qolmod");
-}
-
-int Session::hitboxes() const {
-    if (hitboxMode >= 0) return hitboxMode;
-    return hasQOLMod() ? 2 : 1;
-}

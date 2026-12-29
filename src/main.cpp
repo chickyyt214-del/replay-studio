@@ -8,6 +8,9 @@
 #include <cmath>
 #include "Replay.hpp"
 #include "StudioPopup.hpp"
+#include "Mic.hpp"
+#include <Geode/loader/GameEvent.hpp>
+#include <Geode/loader/SettingV3.hpp>
 
 using namespace geode::prelude;
 
@@ -20,14 +23,15 @@ class $modify(StudioPlayLayer, PlayLayer) {
         CCDrawNode* hitboxes = nullptr;
     };
 
-    bool init(GJGameLevel* level, bool dontCreateObjects) {
+    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
         auto& s = Session::get();
         s.recording = s.replaying = false;
         s.frames.clear();
         s.attempt.clear();
         s.lastAttempt.clear();
         s.original.clear();
-        if (!PlayLayer::init(level, dontCreateObjects)) return false;
+        Mic::get().clear();
+        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
         loadReplay(level->m_levelID.value());
 
         auto draw = CCDrawNode::create();
@@ -36,16 +40,16 @@ class $modify(StudioPlayLayer, PlayLayer) {
         return true;
     }
 
-    void studioStartRec() {
+    void startRecording() {
         auto& s = Session::get();
-        studioStopReplay();
+        stopReplay();
         s.frames.clear();
         this->resetLevel();
         s.recording = true;
         notify("Recording");
     }
 
-    void studioStopRec() {
+    void stopRecording() {
         auto& s = Session::get();
         if (!s.recording) return;
         s.recording = false;
@@ -54,14 +58,14 @@ class $modify(StudioPlayLayer, PlayLayer) {
     }
 
     void openStudio() {
-        studioStartReplay();
+        startReplay();
         if (Session::get().replaying) StudioPopup::create()->show();
     }
 
     void clipLastAttempt() {
         auto& s = Session::get();
-        studioStopRec();
-        studioStopReplay();
+        stopRecording();
+        stopReplay();
         // No finished attempt yet: clip what you have played so far
         auto const& clip = s.lastAttempt.empty() ? s.attempt : s.lastAttempt;
         if (clip.empty()) return notify("Nothing to clip yet");
@@ -78,9 +82,9 @@ class $modify(StudioPlayLayer, PlayLayer) {
         PlayLayer::resetLevel();
     }
 
-    void studioStartReplay() {
+    void startReplay() {
         auto& s = Session::get();
-        studioStopRec();
+        stopRecording();
         if (s.frames.empty()) return notify("Record something first");
         // Test mode stays on until you leave, so replays never save progress
         m_isTestMode = true;
@@ -95,7 +99,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         this->resetLevel();
     }
 
-    void studioStopReplay() {
+    void stopReplay() {
         auto& s = Session::get();
         if (!s.replaying) return;
         s.replaying = false;
@@ -116,7 +120,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         auto& s = Session::get();
         if (s.exitRequested) {
             s.exitRequested = false;
-            return studioStopReplay();
+            return stopReplay();
         }
         double end = s.frames.back().time;
         if (s.playing) s.cursor = std::min(end, s.cursor + CCDirector::sharedDirector()->getDeltaTime() * s.speed);
@@ -149,25 +153,38 @@ class $modify(StudioPlayLayer, PlayLayer) {
         audio->m_backgroundMusicChannel->setPitch(s.speed);
     }
 
+    void drawQuad(CCPoint center, float w, float h, float degrees, ccColor4F color) {
+        float angle = -degrees * 0.0174533f, c = std::cos(angle), n = std::sin(angle);
+        CCPoint v[4] = {{-w / 2, -h / 2}, {w / 2, -h / 2}, {w / 2, h / 2}, {-w / 2, h / 2}};
+        for (auto& p : v) p = center + ccp(p.x * c - p.y * n, p.x * n + p.y * c);
+        m_fields->hitboxes->drawPolygon(v, 4, {0, 0, 0, 0}, .5f, color);
+    }
 
     void drawBox(CCRect const& r, ccColor4F color) {
-        CCPoint v[] = {
-            {r.getMinX(), r.getMinY()}, {r.getMaxX(), r.getMinY()},
-            {r.getMaxX(), r.getMaxY()}, {r.getMinX(), r.getMaxY()}
-        };
-        m_fields->hitboxes->drawPolygon(v, 4, {0, 0, 0, 0}, .5f, color);
+        drawQuad({r.getMidX(), r.getMidY()}, r.size.width, r.size.height, 0, color);
+    }
+
+    void drawPlayer(PlayerObject* p) {
+        auto r = p->getObjectRect();
+        CCPoint mid{r.getMidX(), r.getMidY()};
+        drawQuad(mid, r.size.width, r.size.height, p->getRotation(), {.55f, 0, 0, 1});  // rotates
+        drawBox(r, {1, 0, 0, 1});                                                      // never rotates
+        drawQuad(mid, r.size.width * .3f, r.size.height * .3f, 0, {0, .2f, 1, 1});
     }
 
     void drawHitboxes() {
         auto draw = m_fields->hitboxes;
         draw->clear();
-        if (!Session::get().replaying || !Session::get().hitboxes()) return;
+        if (!Session::get().replaying || !Session::get().hitboxes) return;
 
         float px = m_player1->getPositionX();
         for (auto obj : CCArrayExt<GameObject*>(m_objects)) {
             if (std::abs(obj->getPositionX() - px) > 600.f) continue;
             auto type = obj->m_objectType;
+            int id = obj->m_objectID;
+            bool speedPortal = (id >= 200 && id <= 203) || id == 1334;
             if (type == GameObjectType::Decoration) continue;
+            if (type == GameObjectType::Modifier && !speedPortal) continue;  // triggers
             bool hazard = type == GameObjectType::Hazard || type == GameObjectType::AnimatedHazard;
             bool solid = type == GameObjectType::Solid || type == GameObjectType::Slope;
             ccColor4F color = hazard ? ccColor4F{1, 0, 0, 1}
@@ -183,8 +200,8 @@ class $modify(StudioPlayLayer, PlayLayer) {
             }
             else drawBox(obj->getObjectRect(), color);
         }
-        drawBox(m_player1->getObjectRect(), {1, 1, 0, 1});
-        if (m_player2 && m_player2->isVisible()) drawBox(m_player2->getObjectRect(), {1, 1, 0, 1});
+        drawPlayer(m_player1);
+        if (m_player2 && m_player2->isVisible()) drawPlayer(m_player2);
     }
 
     void postUpdate(float dt) {
@@ -209,20 +226,20 @@ class $modify(StudioPlayLayer, PlayLayer) {
         PlayLayer::destroyPlayer(player, object);
         if (object != m_anticheatSpike && player->m_isDead) {
             Session::get().finishAttempt();
-            studioStopRec();
+            stopRecording();
         }
     }
 
     void levelComplete() {
         if (Session::get().replaying) return;
         Session::get().finishAttempt();
-        studioStopRec();
+        stopRecording();
         PlayLayer::levelComplete();
     }
 
     void onQuit() {
         auto& s = Session::get();
-        studioStopRec();
+        stopRecording();
         s.replaying = false;
         PlayLayer::onQuit();
     }
@@ -262,7 +279,7 @@ class $modify(StudioPauseLayer, PauseLayer) {
             auto game = layer;
             bool was = Session::get().recording;
             this->onResume(nullptr);
-            was ? game->studioStopRec() : game->studioStartRec();
+            was ? game->stopRecording() : game->startRecording();
         });
         add("Clip Last", [this, layer] {
             auto game = layer;
@@ -277,8 +294,16 @@ class $modify(StudioPauseLayer, PauseLayer) {
         if (s.replaying) add("Exit", [this, layer] {
             auto game = layer;
             this->onResume(nullptr);
-            game->studioStopReplay();
+            game->stopReplay();
         });
     }
 };
 
+$on_game(Loaded) {
+    char const* keys[] = {"key-play", "key-in", "key-out", "key-trim", "key-undo", "key-back", "key-forward", "key-mic"};
+    for (int i = 0; i < 8; i++) {
+        listenForKeybindSettingPresses(keys[i], [i](Keybind const&, bool down, bool repeat, double) {
+            if (down && !repeat && StudioPopup::s_open) StudioPopup::s_open->key(i);
+        });
+    }
+}

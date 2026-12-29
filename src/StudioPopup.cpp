@@ -30,11 +30,11 @@ static void exportReplay() {
     if (frames.empty()) return toast("Record or clip something first");
     async::spawn(
         file::pick(file::PickMode::SaveFile, pickOptions()),
-        [frames = std::move(frames), level](Result<std::optional<asp::fs::Path>> result) {
+        [frames = std::move(frames), level](Result<std::optional<std::filesystem::path>> result) {
             if (result.isErr()) return toast("Could not open the file picker");
             auto chosen = result.unwrap();
             if (!chosen) return;
-            std::filesystem::path path = chosen->native();
+            auto path = *chosen;
             if (path.extension().empty()) path += ".rstudio";
             toast(writeReplay(path, level, frames) ? "File saved" : "Could not save file");
         }
@@ -45,13 +45,13 @@ static void importReplay() {
     int level = currentLevel();
     async::spawn(
         file::pick(file::PickMode::OpenFile, pickOptions()),
-        [level](Result<std::optional<asp::fs::Path>> result) {
+        [level](Result<std::optional<std::filesystem::path>> result) {
             if (result.isErr()) return toast("Could not open the file picker");
             auto chosen = result.unwrap();
             if (!chosen || currentLevel() != level) return;
             auto& s = Session::get();
             if (s.recording) return toast("Stop recording first");
-            toast(readReplay(chosen->native(), level, s.frames)
+            toast(readReplay(*chosen, level, s.frames)
                 ? "Loaded" : "Bad file or different level");
             s.original.clear();
             seekReplay(0, true);
@@ -60,8 +60,7 @@ static void importReplay() {
 }
 
 #include <Geode/binding/SimplePlayer.hpp>
-#include <Geode/binding/Slider.hpp>
-#include <Geode/binding/SliderThumb.hpp>
+#include "Mic.hpp"
 #include <Geode/binding/PlatformToolbox.hpp>
 
 static void addButton(CCMenu* menu, char const* text, float x, float y, geode::Function<void()> action) {
@@ -123,7 +122,6 @@ public:
     }
 };
 
-
 class IconMenu : public Popup {
     CCMenu* m_grid = nullptr;
     int m_mode = 0;
@@ -181,80 +179,58 @@ public:
     }
 };
 
+static constexpr float LEFT = 60.f, WIDTH = 365.f;
+
 StudioPopup* StudioPopup::create() {
     return make<StudioPopup>();
 }
 
 bool StudioPopup::init() {
-    if (!Popup::init(440.f, 130.f)) return false;
+    if (!Popup::init(440.f, 170.f)) return false;
     m_noElasticity = true;
     auto win = CCDirector::sharedDirector()->getWinSize();
-    // Dock at the bottom so the replay stays visible
-    m_mainLayer->setPositionY(m_mainLayer->getPositionY() - win.height / 2 + 70.f);
+    m_mainLayer->setPositionY(m_mainLayer->getPositionY() - win.height / 2 + 90.f);
 
-    m_info = CCLabelBMFont::create("", "bigFont.fnt");
-    m_info->setPosition({220.f, 115.f});
-    m_info->setScale(.35f);
-    m_mainLayer->addChild(m_info);
+    auto label = [this](char const* text, float x, float y) {
+        auto node = CCLabelBMFont::create(text, "bigFont.fnt");
+        node->setPosition({x, y});
+        node->setScale(.3f);
+        m_mainLayer->addChild(node, 2);
+        return node;
+    };
+    m_info = label("", 220, 155);
+    label("VIDEO", 32, 130);
+    label("AUDIO", 32, 105);
+    m_tracks = CCDrawNode::create();
+    m_mainLayer->addChild(m_tracks, 1);
+    m_song = label("", 242, 110);
+    label("Space play  I in  O out  X trim  Z undo  M mic  arrows 1s", 220, 10);
 
-    m_slider = Slider::create(this, menu_selector(StudioPopup::onSlider), 1.4f);
-    m_slider->setPosition({220.f, 92.f});
-    m_mainLayer->addChild(m_slider);
-
-    auto& s = Session::get();
-    m_in = 0;
-    m_out = 1e9;
     auto row = [this](char const* text, float x, float y, geode::Function<void()> f) {
         addButton(m_buttonMenu, text, x, y, std::move(f));
     };
-    row("Play/Pause", 55, 60, [] {
-        auto& s = Session::get();
-        if (s.cursor >= s.frames.back().time) seekReplay(0, true);
-        s.playing = !s.playing;
-        s.songPending = true;
-    });
-    row("-1s", 125, 60, [] { seekReplay(Session::get().cursor - 1, false); });
-    row("+1s", 170, 60, [] { seekReplay(Session::get().cursor + 1, false); });
-    row("Speed", 225, 60, [] {
+    row("Play", 45, 70, [this] { key(0); });
+    row("In", 95, 70, [this] { key(1); });
+    row("Out", 140, 70, [this] { key(2); });
+    row("Trim", 195, 70, [this] { key(3); });
+    row("Undo", 255, 70, [this] { key(4); });
+    row("Mic", 310, 70, [this] { key(7); });
+    row("Speed", 375, 70, [] {
         auto& v = Session::get().speed;
         v = v >= 2.f ? .25f : v * 2.f;
     });
-    row("Set In", 290, 60, [this] { m_in = Session::get().cursor; });
-    row("Set Out", 355, 60, [this] { m_out = Session::get().cursor; });
-    row("Trim", 410, 60, [this] {
-        auto& s = Session::get();
-        std::vector<Frame> cut;
-        for (auto const& f : s.frames)
-            if (f.time >= m_in && f.time <= m_out) cut.push_back(f);
-        if (cut.size() < 2) return toast("Set In must be before Set Out");
-        if (s.original.empty()) s.original = s.frames;
-        s.frames = std::move(cut);
-        m_in = 0;
-        m_out = 1e9;
-        saveReplay(currentLevel());
-        seekReplay(0, true);
-    });
-    row("Undo", 40, 25, [] {
-        auto& s = Session::get();
-        if (s.original.empty()) return;
-        s.frames = std::move(s.original);
-        s.original.clear();
-        saveReplay(currentLevel());
-        seekReplay(0, true);
-    });
-    row("Songs", 100, 25, [] { make<SongMenu>()->show(); });
-    row("Icons", 160, 25, [] { make<IconMenu>()->show(); });
-    row("Hitbox", 220, 25, [] {
-        auto& s = Session::get();
-        s.hitboxMode = (s.hitboxes() + 1) % (hasQOLMod() ? 3 : 2);
-    });
-    row("Save", 280, 25, [] { exportReplay(); });
-    row("Load", 335, 25, [] { importReplay(); });
-    row("Exit", 395, 25, [this] {
+    row("Songs", 60, 38, [] { make<SongMenu>()->show(); });
+    row("Icons", 130, 38, [] { make<IconMenu>()->show(); });
+    row("Hitbox", 205, 38, [] { Session::get().hitboxes = !Session::get().hitboxes; });
+    row("Save", 275, 38, [] { exportReplay(); });
+    row("Load", 335, 38, [] { importReplay(); });
+    row("Exit", 395, 38, [this] {
         Session::get().exitRequested = true;
         this->onClose(nullptr);
     });
 
+    s_open = this;
+    m_last = Session::get().cursor;
     PlatformToolbox::showCursor();
     this->scheduleUpdate();
     return true;
@@ -266,27 +242,116 @@ void StudioPopup::show() {
     this->setOpacity(0);
 }
 
-void StudioPopup::onSlider(CCObject*) {
-    auto& frames = Session::get().frames;
-    if (frames.empty()) return;
-    double start = frames.front().time, length = frames.back().time - start;
-    Session::get().playing = false;
-    seekReplay(start + length * m_slider->getThumb()->getValue(), false);
+void StudioPopup::key(int action) {
+    auto& s = Session::get();
+    auto& mic = Mic::get();
+    if (s.frames.empty()) return;
+    switch (action) {
+        case 0:
+            if (!s.playing && s.cursor >= s.frames.back().time) seekReplay(0, true);
+            s.playing = !s.playing;
+            s.songPending = true;
+            if (!s.playing) mic.stop();
+            break;
+        case 1: m_in = s.cursor; break;
+        case 2: m_out = s.cursor; break;
+        case 3: {
+            std::vector<Frame> cut;
+            for (auto const& f : s.frames)
+                if (f.time >= m_in && f.time <= m_out) cut.push_back(f);
+            if (cut.size() < 2) return toast("Set In must be before Set Out");
+            if (s.original.empty()) s.original = s.frames;
+            s.frames = std::move(cut);
+            m_in = 0;
+            m_out = 1e9;
+            saveReplay(currentLevel());
+            seekReplay(0, true);
+            break;
+        }
+        case 4:
+            if (s.original.empty()) return;
+            s.frames = std::move(s.original);
+            s.original.clear();
+            saveReplay(currentLevel());
+            seekReplay(0, true);
+            break;
+        case 5: seekReplay(s.cursor - 1, false); break;
+        case 6: seekReplay(s.cursor + 1, false); break;
+        case 7:
+            if (mic.recording) {
+                mic.stop();
+                s.playing = false;
+                toast("Voiceover added");
+            }
+            else if (mic.record(s.cursor)) {
+                s.speed = 1.f;
+                s.playing = true;
+                toast("Mic recording");
+            }
+            else toast("No microphone (Windows only)");
+            break;
+    }
+}
+
+bool StudioPopup::scrub(CCTouch* touch, bool dragging) {
+    auto pos = m_mainLayer->convertToNodeSpace(touch->getLocation());
+    if (!dragging && (pos.x < LEFT || pos.x > LEFT + WIDTH || pos.y < 95 || pos.y > 140)) return false;
+    auto& s = Session::get();
+    if (s.frames.empty() || Mic::get().recording) return false;
+    double start = s.frames.front().time, length = s.frames.back().time - start;
+    s.playing = false;
+    seekReplay(start + length * std::clamp((pos.x - LEFT) / WIDTH, 0.f, 1.f), false);
+    return true;
+}
+
+bool StudioPopup::ccTouchBegan(CCTouch* touch, CCEvent* event) {
+    return scrub(touch, false) || Popup::ccTouchBegan(touch, event);
+}
+
+void StudioPopup::ccTouchMoved(CCTouch* touch, CCEvent*) {
+    scrub(touch, true);
 }
 
 void StudioPopup::update(float) {
     auto& s = Session::get();
+    auto& mic = Mic::get();
     if (s.frames.empty()) return;
     double start = s.frames.front().time, length = std::max(.001, s.frames.back().time - start);
-    m_slider->setValue(static_cast<float>((s.cursor - start) / length));
-    m_slider->updateBar();
-    static constexpr char const* boxes[] = {"off", "built-in", "QOLMod"};
-    auto mark = [&](double t) { return std::clamp(t - start, 0.0, length); };
-    m_info->setString(fmt::format("{:.2f}/{:.2f}s  x{}  In {:.2f}  Out {:.2f}  Hitbox {}",
-        s.cursor - start, length, s.speed, mark(m_in), mark(m_out), boxes[s.hitboxes()]).c_str());
+    if (mic.recording && !s.playing) mic.stop();
+    if (std::abs(s.cursor - m_last) > .25) mic.halt();
+    m_last = s.cursor;
+    mic.sync(s.cursor, s.playing, s.speed);
+
+    auto x = [&](double t) {
+        return LEFT + WIDTH * static_cast<float>(std::clamp((t - start) / length, 0.0, 1.0));
+    };
+    auto bar = [&](float x1, float y1, float x2, float y2, ccColor4F color) {
+        if (x2 - x1 < 1) return;
+        CCPoint v[] = {{x1, y1}, {x2, y1}, {x2, y2}, {x1, y2}};
+        m_tracks->drawPolygon(v, 4, color, 0, color);
+    };
+    m_tracks->clear();
+    bar(LEFT, 121, LEFT + WIDTH, 139, {.2f, .4f, .65f, 1});         // footage
+    bar(x(m_in), 135, x(m_out), 139, {1, .85f, .2f, 1});            // in/out selection
+    bar(LEFT, 103, LEFT + WIDTH, 117, {.2f, .55f, .35f, 1});        // song
+    double micEnd = mic.recording ? s.cursor : mic.start + mic.length;
+    if (mic.sound) bar(x(mic.start), 95, x(micEnd), 102, {1, .5f, .1f, 1});
+    bar(x(s.cursor) - 1, 93, x(s.cursor) + 1, 142, {1, .1f, .1f, 1});  // playhead
+
+    std::string song = "Level song";
+    if (s.songID) {
+        auto info = MusicDownloadManager::sharedState()->getSongInfoObject(s.songID);
+        if (info) song = std::string(info->m_songName);
+    }
+    m_song->setString(song.c_str());
+    m_info->setString(fmt::format("{:.2f} / {:.2f}s   x{}   Hitbox {}{}", s.cursor - start, length,
+        s.speed, s.hitboxes ? "on" : "off", mic.recording ? "   REC" : "").c_str());
 }
 
 void StudioPopup::onClose(CCObject* sender) {
+    Mic::get().stop();
+    Mic::get().halt();
+    s_open = nullptr;
     PlatformToolbox::hideCursor();
     Popup::onClose(sender);
 }

@@ -19,7 +19,7 @@ struct Frame {
 struct Session {
     bool recording = false;
     bool replaying = false;
-    int hitboxMode = -1;          // -1 auto, 0 off, 1 built-in, 2 QOLMod
+    bool hitboxes = true;
     bool songPending = false;
     bool iconsDirty = true;
     bool playing = true;
@@ -42,7 +42,6 @@ struct Session {
         commitAttempt();
         attemptDone = true;
     }
-    int hitboxes() const;
 
     static Session& get();
 };
@@ -55,6 +54,5 @@ IconType iconType(int mode);
 void saveReplay(int levelID);
 void seekReplay(double time, bool reset);
 bool loadReplay(int levelID);
-bool hasQOLMod();
 bool writeReplay(std::filesystem::path const& path, int levelID, std::vector<Frame> const& frames);
 bool readReplay(std::filesystem::path const& path, int levelID, std::vector<Frame>& frames);
