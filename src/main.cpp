@@ -30,6 +30,8 @@ class $modify(StudioPlayLayer, PlayLayer) {
         s.frames.clear();
         s.attempt.clear();
         s.lastAttempt.clear();
+        s.history.clear();
+        s.attemptNumber = 0;
         s.original.clear();
         for (int i = 0; i < 3; i++) Mic::slot(i).clear();
         if (!PlayLayer::init(level, dontCreateObjects)) return false;
@@ -76,6 +78,20 @@ class $modify(StudioPlayLayer, PlayLayer) {
         if (Session::get().replaying) StudioPopup::create()->show();
     }
 
+    void rs_clipAttempt(size_t index) {
+        auto& s = Session::get();
+        rs_stopRecording();
+        rs_stopReplay();
+        if (index >= s.history.size()) return;
+        auto picked = s.history[index];  // copy: resets can change the list
+        Mic::attempt().stop();
+        s.frames = picked.frames;
+        Mic::get().copy(picked.voice);
+        s.original.clear();
+        saveReplay(m_level->m_levelID.value());
+        rs_openStudio();
+    }
+
     void rs_clipLastAttempt() {
         auto& s = Session::get();
         rs_stopRecording();
@@ -116,6 +132,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         m_isTestMode = true;
         s.attempt.clear();
         Mic::attempt().stop();
+        Mic::attempt().length = 0;
         s.replaying = true;
         s.playing = true;
         s.exitRequested = false;
@@ -353,6 +370,70 @@ class $modify(GJBaseGameLayer) {
     }
 };
 
+class AttemptsMenu : public geode::Popup {
+    CCMenu* m_list = nullptr;
+    PauseLayer* m_pause = nullptr;
+    int m_page = 0;
+
+    void addRow(std::string const& text, CCPoint pos, geode::Function<void()> action) {
+        auto sprite = ButtonSprite::create(text.c_str());
+        sprite->setScale(.55f);
+        auto button = CCMenuItemExt::createSpriteExtra(sprite,
+            [action = std::move(action)](auto) mutable { action(); });
+        button->setPosition(pos);
+        m_list->addChild(button);
+    }
+
+    void fill() {
+        // Rebuilt one frame later, never while one of its buttons is running
+        m_list->removeAllChildren();
+        auto& history = Session::get().history;
+        int count = history.size();
+        int pages = std::max(1, (count + 4) / 5);
+        m_page = (m_page + pages) % pages;
+        for (int i = m_page * 5; i < count && i < m_page * 5 + 5; i++) {
+            auto const& a = history[i];
+            double seconds = a.frames.back().time - a.frames.front().time;
+            auto text = fmt::format("Attempt {}  -  {:.1f}s{}", a.number, seconds, a.voice.sound ? "  MIC" : "");
+            addRow(text, {150.f, 185.f - (i % 5) * 30.f}, [this, i] {
+                auto pause = m_pause;
+                auto game = static_cast<StudioPlayLayer*>(PlayLayer::get());
+                this->onClose(nullptr);
+                pause->onResume(nullptr);
+                if (game) game->rs_clipAttempt(i);
+            });
+        }
+        if (!count) addRow("No attempts yet", {150.f, 125.f}, [] {});
+        if (pages > 1) {
+            addRow("<", {60.f, 28.f}, [this] { m_page--; this->scheduleOnce(schedule_selector(AttemptsMenu::redraw), 0.f); });
+            addRow(">", {240.f, 28.f}, [this] { m_page++; this->scheduleOnce(schedule_selector(AttemptsMenu::redraw), 0.f); });
+        }
+    }
+    void redraw(float) { fill(); }
+
+    bool setup(PauseLayer* pause) {
+        if (!Popup::init(300.f, 240.f)) return false;
+        m_pause = pause;
+        this->setTitle("Recent Attempts");
+        m_list = CCMenu::create();
+        m_list->setPosition({0, 0});
+        m_mainLayer->addChild(m_list);
+        fill();
+        handleTouchPriority(this);
+        return true;
+    }
+public:
+    static AttemptsMenu* create(PauseLayer* pause) {
+        auto ret = new AttemptsMenu();
+        if (ret->setup(pause)) {
+            ret->autorelease();
+            return ret;
+        }
+        delete ret;
+        return nullptr;
+    }
+};
+
 class $modify(StudioPauseLayer, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
@@ -388,6 +469,7 @@ class $modify(StudioPauseLayer, PauseLayer) {
             this->onResume(nullptr);
             game->rs_clipLastAttempt();
         });
+        add("Attempts", [this] { AttemptsMenu::create(this)->show(); });
         add("Studio", [this, layer] {
             auto game = layer;
             this->onResume(nullptr);

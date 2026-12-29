@@ -2,6 +2,7 @@
 #include <Geode/Geode.hpp>
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <string>
 #include <type_traits>
@@ -21,6 +22,12 @@ struct Frame {
     float camX = 0, camY = 0, layerX = 0, layerY = 0, zoom = 1;
 };
 
+struct Attempt {
+    std::vector<Frame> frames;
+    Mic voice;
+    int number = 0;
+};
+
 struct Session {
     bool recording = false;
     bool replaying = false;
@@ -37,13 +44,18 @@ struct Session {
     std::vector<Frame> frames;
     std::vector<Frame> attempt;    // attempt being played right now
     std::vector<Frame> lastAttempt;
+    std::deque<Attempt> history;   // newest first
+    int attemptNumber = 0;
     bool attemptDone = false;      // set after death or completion until reset
 
     void commitAttempt() {
         if (!attempt.empty()) {
             lastAttempt = std::move(attempt);
-            Mic::attempt().stop();
-            std::swap(Mic::attempt(), Mic::last());
+            Mic::last().copy(Mic::attempt().compact());
+            Mic::attempt().length = 0;
+            history.push_front({lastAttempt, Mic::last(), ++attemptNumber});
+            auto limit = geode::Mod::get()->getSettingValue<int64_t>("attempt-history");
+            while (history.size() > static_cast<size_t>(limit)) history.pop_back();
         }
         attempt.clear();
     }
