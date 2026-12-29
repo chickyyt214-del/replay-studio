@@ -20,14 +20,11 @@ class $modify(StudioPlayLayer, PlayLayer) {
         CCDrawNode* hitboxes = nullptr;
     };
 
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
         auto& s = Session::get();
         s.recording = s.replaying = false;
         s.frames.clear();
-        s.attempt.clear();
-        s.lastAttempt.clear();
-        s.original.clear();
-        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
         loadReplay(level->m_levelID.value());
 
         auto draw = CCDrawNode::create();
@@ -36,16 +33,16 @@ class $modify(StudioPlayLayer, PlayLayer) {
         return true;
     }
 
-    void startRecording() {
+    void studioStartRec() {
         auto& s = Session::get();
-        stopReplay();
+        studioStopReplay();
         s.frames.clear();
         this->resetLevel();
         s.recording = true;
         notify("Recording");
     }
 
-    void stopRecording() {
+    void studioStopRec() {
         auto& s = Session::get();
         if (!s.recording) return;
         s.recording = false;
@@ -53,55 +50,23 @@ class $modify(StudioPlayLayer, PlayLayer) {
         notify("Recording saved");
     }
 
-    void openStudio() {
-        startReplay();
-        if (Session::get().replaying) StudioPopup::create()->show();
-    }
-
-    void clipLastAttempt() {
+    void studioStartReplay() {
         auto& s = Session::get();
-        stopRecording();
-        stopReplay();
-        // No finished attempt yet: clip what you have played so far
-        auto const& clip = s.lastAttempt.empty() ? s.attempt : s.lastAttempt;
-        if (clip.empty()) return notify("Nothing to clip yet");
-        s.frames = clip;
-        s.original.clear();
-        saveReplay(m_level->m_levelID.value());
-        openStudio();
-    }
-
-    void resetLevel() {
-        auto& s = Session::get();
-        if (!s.replaying) s.commitAttempt();
-        s.attemptDone = false;
-        PlayLayer::resetLevel();
-    }
-
-    void startReplay() {
-        auto& s = Session::get();
-        stopRecording();
+        studioStopRec();
         if (s.frames.empty()) return notify("Record something first");
         // Test mode stays on until you leave, so replays never save progress
         m_isTestMode = true;
-        s.attempt.clear();
         s.replaying = true;
-        s.playing = true;
-        s.exitRequested = false;
-        s.speed = 1.f;
-        s.cursor = s.frames.front().time;
+        s.finished = false;
         s.iconsDirty = true;
-        s.songPending = true;
         this->resetLevel();
+        s.songPending = s.songID != 0;
     }
 
-    void stopReplay() {
+    void studioStopReplay() {
         auto& s = Session::get();
         if (!s.replaying) return;
         s.replaying = false;
-        auto channel = FMODAudioEngine::sharedEngine()->m_backgroundMusicChannel;
-        channel->setPaused(false);
-        channel->setPitch(1.f);
         for (auto p : {m_player1, m_player2}) {
             if (!p) continue;
             auto saved = s.icons;
@@ -114,14 +79,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
 
     void playbackStep() {
         auto& s = Session::get();
-        if (s.exitRequested) {
-            s.exitRequested = false;
-            return stopReplay();
-        }
-        double end = s.frames.back().time;
-        if (s.playing) s.cursor = std::min(end, s.cursor + CCDirector::sharedDirector()->getDeltaTime() * s.speed);
-        if (s.cursor >= end) s.playing = false;
-        double time = s.cursor;
+        double time = m_gameState.m_levelTime;
         auto next = std::upper_bound(s.frames.begin(), s.frames.end(), time,
             [](double t, Frame const& f) { return t < f.time; });
         auto const& b = next == s.frames.end() ? s.frames.back() : *next;
@@ -135,18 +93,18 @@ class $modify(StudioPlayLayer, PlayLayer) {
         }
         s.iconsDirty = false;
 
-        auto audio = FMODAudioEngine::sharedEngine();
-        if (s.songPending && m_gameState.m_levelTime > 0) {
+        if (s.songPending && time > 0) {
             s.songPending = false;
-            if (s.songID) {
-                std::string path = MusicDownloadManager::sharedState()->pathForSong(s.songID);
-                audio->playMusic(path, false, 0.f, 0);
-            }
+            std::string path = MusicDownloadManager::sharedState()->pathForSong(s.songID);
+            auto audio = FMODAudioEngine::sharedEngine();
+            audio->playMusic(path, false, 0.f, 0);
             float offset = m_levelSettings->m_songOffset + static_cast<float>(time);
             audio->setMusicTimeMS(static_cast<unsigned>(std::max(0.f, offset) * 1000), true, 0);
         }
-        audio->m_backgroundMusicChannel->setPaused(!s.playing);
-        audio->m_backgroundMusicChannel->setPitch(s.speed);
+        if (!s.finished && time >= s.frames.back().time) {
+            s.finished = true;
+            notify("Replay finished");
+        }
     }
 
     void drawBox(CCRect const& r, ccColor4F color) {
@@ -160,7 +118,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
     void drawHitboxes() {
         auto draw = m_fields->hitboxes;
         draw->clear();
-        if (!Session::get().replaying || Session::get().hitboxes() != 1) return;
+        if (!Session::get().replaying || !Session::get().hitboxes) return;
 
         float px = m_player1->getPositionX();
         for (auto obj : CCArrayExt<GameObject*>(m_objects)) {
@@ -190,14 +148,13 @@ class $modify(StudioPlayLayer, PlayLayer) {
         PlayLayer::postUpdate(dt);
         auto& s = Session::get();
         if (s.replaying) playbackStep();
-        else if (!s.attemptDone && m_gameState.m_levelTime > 0 && !m_player1->m_isDead) {
+        else if (s.recording && m_gameState.m_levelTime > 0 && !m_player1->m_isDead) {
             Frame f;
             f.time = m_gameState.m_levelTime;
             f.p1 = capture(m_player1);
             f.dual = m_gameState.m_isDualMode && m_player2;
             if (f.dual) f.p2 = capture(m_player2);
-            if (s.attempt.size() < 2'000'000) s.attempt.push_back(f);
-            if (s.recording && s.frames.size() < 2'000'000) s.frames.push_back(f);
+            s.frames.push_back(f);
         }
         if (m_fields->hitboxes) drawHitboxes();
     }
@@ -206,22 +163,18 @@ class $modify(StudioPlayLayer, PlayLayer) {
         // Replayed players follow the recording, so they can't die
         if (Session::get().replaying && object != m_anticheatSpike) return;
         PlayLayer::destroyPlayer(player, object);
-        if (object != m_anticheatSpike && player->m_isDead) {
-            Session::get().finishAttempt();
-            stopRecording();
-        }
+        if (object != m_anticheatSpike && player->m_isDead) studioStopRec();
     }
 
     void levelComplete() {
         if (Session::get().replaying) return;
-        Session::get().finishAttempt();
-        stopRecording();
+        studioStopRec();
         PlayLayer::levelComplete();
     }
 
     void onQuit() {
         auto& s = Session::get();
-        stopRecording();
+        studioStopRec();
         s.replaying = false;
         PlayLayer::onQuit();
     }
@@ -256,27 +209,19 @@ class $modify(StudioPauseLayer, PauseLayer) {
         auto layer = static_cast<StudioPlayLayer*>(PlayLayer::get());
         if (!layer) return;
 
-        // Copy what we need first: onResume destroys this menu and its callbacks
         add(s.recording ? "Stop Rec" : "Record", [this, layer] {
-            auto game = layer;
             bool was = Session::get().recording;
             this->onResume(nullptr);
-            was ? game->stopRecording() : game->startRecording();
+            was ? layer->studioStopRec() : layer->studioStartRec();
         });
-        add("Clip Last", [this, layer] {
-            auto game = layer;
+        add("Replay", [this, layer] {
             this->onResume(nullptr);
-            game->clipLastAttempt();
-        });
-        add("Studio", [this, layer] {
-            auto game = layer;
-            this->onResume(nullptr);
-            game->openStudio();
+            layer->studioStartReplay();
         });
         if (s.replaying) add("Exit", [this, layer] {
-            auto game = layer;
             this->onResume(nullptr);
-            game->stopReplay();
+            layer->studioStopReplay();
         });
+        add("Studio", [] { StudioPopup::create()->show(); });
     }
 };
