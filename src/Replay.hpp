@@ -6,6 +6,7 @@
 #include <string>
 #include <type_traits>
 #include <vector>
+#include "Mic.hpp"
 
 struct PlayerFrame {
     float x = 0, y = 0, rot = 0;
@@ -17,6 +18,7 @@ struct Frame {
     double time = 0;
     PlayerFrame p1, p2;
     uint8_t dual = 0;
+    float camX = 0, camY = 0, layerX = 0, layerY = 0, zoom = 1;
 };
 
 struct Session {
@@ -38,7 +40,11 @@ struct Session {
     bool attemptDone = false;      // set after death or completion until reset
 
     void commitAttempt() {
-        if (!attempt.empty()) lastAttempt = std::move(attempt);
+        if (!attempt.empty()) {
+            lastAttempt = std::move(attempt);
+            Mic::attempt().stop();
+            std::swap(Mic::attempt(), Mic::last());
+        }
         attempt.clear();
     }
     void finishAttempt() {

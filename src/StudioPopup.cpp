@@ -369,7 +369,7 @@ void StudioPopup::update(float) {
     bar(LEFT, 121, LEFT + WIDTH, 139, {.2f, .4f, .65f, 1});         // footage
     bar(x(m_in), 135, x(m_out), 139, {1, .85f, .2f, 1});            // in/out selection
     bar(LEFT, 103, LEFT + WIDTH, 117, {.2f, .55f, .35f, 1});        // song
-    double micEnd = mic.recording ? s.cursor : mic.start + mic.length;
+    double micEnd = mic.recording ? s.cursor : mic.end();
     if (mic.sound) bar(x(mic.start), 95, x(micEnd), 102, {1, .5f, .1f, 1});
     bar(x(s.cursor) - 1, 93, x(s.cursor) + 1, 142, {1, .1f, .1f, 1});  // playhead
 

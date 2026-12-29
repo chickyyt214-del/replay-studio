@@ -21,6 +21,7 @@ static void notify(char const* text) {
 class $modify(StudioPlayLayer, PlayLayer) {
     struct Fields {
         CCDrawNode* hitboxes = nullptr;
+        CCLabelBMFont* micLabel = nullptr;
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -30,13 +31,21 @@ class $modify(StudioPlayLayer, PlayLayer) {
         s.attempt.clear();
         s.lastAttempt.clear();
         s.original.clear();
-        Mic::get().clear();
+        for (int i = 0; i < 3; i++) Mic::slot(i).clear();
         if (!PlayLayer::init(level, dontCreateObjects)) return false;
         loadReplay(level->m_levelID.value());
 
         auto draw = CCDrawNode::create();
         m_objectLayer->addChild(draw, 10000);
         m_fields->hitboxes = draw;
+
+        auto mic = CCLabelBMFont::create("MIC", "bigFont.fnt");
+        mic->setScale(.35f);
+        mic->setColor({255, 60, 60});
+        mic->setPosition({24.f, CCDirector::sharedDirector()->getWinSize().height - 12.f});
+        mic->setVisible(false);
+        this->addChild(mic, 1000);
+        m_fields->micLabel = mic;
         return true;
     }
 
@@ -53,6 +62,11 @@ class $modify(StudioPlayLayer, PlayLayer) {
         auto& s = Session::get();
         if (!s.recording) return;
         s.recording = false;
+        if (Mic::attempt().recording) {
+            Mic::attempt().stop();
+            Mic::get().copy(Mic::attempt());
+        }
+        else Mic::get().copy(Mic::last());
         saveReplay(m_level->m_levelID.value());
         notify("Recording saved");
     }
@@ -69,17 +83,29 @@ class $modify(StudioPlayLayer, PlayLayer) {
         // No finished attempt yet: clip what you have played so far
         auto const& clip = s.lastAttempt.empty() ? s.attempt : s.lastAttempt;
         if (clip.empty()) return notify("Nothing to clip yet");
+        Mic::attempt().stop();
+        Mic::get().copy(s.lastAttempt.empty() ? Mic::attempt() : Mic::last());
         s.frames = clip;
         s.original.clear();
         saveReplay(m_level->m_levelID.value());
         rs_openStudio();
     }
 
+    void rs_quietReset() {
+        int attempts = m_attempts;
+        int total = m_level->m_attempts.value();
+        PlayLayer::resetLevel();
+        m_attempts = attempts;
+        m_level->m_attempts = total;
+        if (m_attemptLabel) m_attemptLabel->setString(fmt::format("Attempt {}", attempts).c_str());
+    }
+
     void resetLevel() {
         auto& s = Session::get();
         if (!s.replaying) s.commitAttempt();
         s.attemptDone = false;
-        PlayLayer::resetLevel();
+        if (s.replaying) rs_quietReset();
+        else PlayLayer::resetLevel();
     }
 
     void rs_startReplay() {
@@ -89,6 +115,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         // Test mode stays on until you leave, so replays never save progress
         m_isTestMode = true;
         s.attempt.clear();
+        Mic::attempt().stop();
         s.replaying = true;
         s.playing = true;
         s.exitRequested = false;
@@ -113,7 +140,33 @@ class $modify(StudioPlayLayer, PlayLayer) {
             applyIcon(p, capture(p).mode);
             s.icons = saved;
         }
-        this->resetLevel();
+        rs_quietReset();
+    }
+
+    // Rebuild the wave trail from the recording, one point per turn
+    void rs_waveTrail(PlayerObject* player, int index, bool second) {
+        auto trail = player->m_waveTrail;
+        auto& frames = Session::get().frames;
+        auto at = [&](int i) -> PlayerFrame const& { return second ? frames[i].p2 : frames[i].p1; };
+        if (!trail || at(index).mode != 4) return;
+
+        std::vector<CCPoint> points{{at(index).x, at(index).y}};
+        for (int i = index - 1; i >= 0 && at(i).mode == 4; i--) {
+            CCPoint next{at(i).x, at(i).y};
+            auto last = points.back();
+            if (std::abs(last.x - next.x) > 60.f || std::abs(last.y - next.y) > 60.f) break;
+            if (points.size() > 1) {
+                auto before = points[points.size() - 2];
+                float cross = (last.x - before.x) * (next.y - before.y) - (last.y - before.y) * (next.x - before.x);
+                if (std::abs(cross) < 2.f) points.pop_back();  // still a straight line
+            }
+            points.push_back(next);
+            if (at(index).x - next.x > 700.f) break;
+        }
+        trail->m_pointArray->removeAllObjects();
+        for (auto it = points.rbegin(); it + 1 != points.rend(); ++it) trail->addPoint(*it);
+        trail->m_currentPoint = points.front();
+        trail->updateStroke(0.f);
     }
 
     void rs_playbackStep() {
@@ -139,6 +192,16 @@ class $modify(StudioPlayLayer, PlayLayer) {
         }
         s.iconsDirty = false;
 
+        CCPoint camera{a.camX + (b.camX - a.camX) * t, a.camY + (b.camY - a.camY) * t};
+        CCPoint layer{a.layerX + (b.layerX - a.layerX) * t, a.layerY + (b.layerY - a.layerY) * t};
+        m_gameState.m_cameraPosition = camera;
+        m_objectLayer->setPosition(layer);
+        m_objectLayer->setScale(a.zoom);
+
+        int index = static_cast<int>(&a - s.frames.data());
+        rs_waveTrail(m_player1, index, false);
+        if (m_player2 && a.dual) rs_waveTrail(m_player2, index, true);
+
         auto audio = FMODAudioEngine::sharedEngine();
         if (s.songPending && m_gameState.m_levelTime > 0) {
             s.songPending = false;
@@ -162,6 +225,18 @@ class $modify(StudioPlayLayer, PlayLayer) {
 
     void rs_drawBox(CCRect const& r, ccColor4F color) {
         rs_drawQuad({r.getMidX(), r.getMidY()}, r.size.width, r.size.height, 0, color);
+    }
+
+    void rs_drawSlope(GameObject* obj, ccColor4F color) {
+        auto r = obj->getObjectRect();
+        float angle = -obj->getRotation() * 0.0174533f, c = std::cos(angle), n = std::sin(angle);
+        CCPoint v[3] = {{-1, -1}, {1, -1}, {1, 1}};
+        for (auto& p : v) {
+            float x = obj->isFlipX() ? -p.x : p.x, y = obj->isFlipY() ? -p.y : p.y;
+            p = ccp(r.getMidX() + (x * c - y * n) * r.size.width / 2,
+                    r.getMidY() + (x * n + y * c) * r.size.height / 2);
+        }
+        m_fields->hitboxes->drawPolygon(v, 3, {0, 0, 0, 0}, .5f, color);
     }
 
     void rs_drawPlayer(PlayerObject* p) {
@@ -202,6 +277,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
                 }
                 draw->drawPolygon(v, 24, {0, 0, 0, 0}, .5f, color);
             }
+            else if (type == GameObjectType::Slope) rs_drawSlope(obj, color);
             else rs_drawBox(obj->getObjectRect(), color);
         }
         if (!Mod::get()->getSettingValue<bool>("show-player")) return;
@@ -212,17 +288,24 @@ class $modify(StudioPlayLayer, PlayLayer) {
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
         auto& s = Session::get();
-        if (s.replaying) rs_playbackStep();
-        else if (!s.attemptDone && m_gameState.m_levelTime > 0 && !m_player1->m_isDead) {
+        if (!s.replaying && !s.attemptDone && m_gameState.m_levelTime > 0 && !m_player1->m_isDead) {
             Frame f;
             f.time = m_gameState.m_levelTime;
+            f.camX = m_gameState.m_cameraPosition.x;
+            f.camY = m_gameState.m_cameraPosition.y;
+            f.layerX = m_objectLayer->getPositionX();
+            f.layerY = m_objectLayer->getPositionY();
+            f.zoom = m_objectLayer->getScale();
+            if (Mod::get()->getSettingValue<bool>("mic-record")) {
+                if (s.attempt.empty()) Mic::attempt().record(f.time);
+                else Mic::attempt().resume(f.time);
+            }
             f.p1 = capture(m_player1);
             f.dual = m_gameState.m_isDualMode && m_player2;
             if (f.dual) f.p2 = capture(m_player2);
             if (s.attempt.size() < 2'000'000) s.attempt.push_back(f);
             if (s.recording && s.frames.size() < 2'000'000) s.frames.push_back(f);
         }
-        if (m_fields->hitboxes) rs_drawHitboxes();
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
@@ -246,11 +329,24 @@ class $modify(StudioPlayLayer, PlayLayer) {
         auto& s = Session::get();
         rs_stopRecording();
         s.replaying = false;
+        Mic::attempt().stop();
         PlayLayer::onQuit();
     }
 };
 
 class $modify(GJBaseGameLayer) {
+    void update(float dt) {
+        auto play = PlayLayer::get();
+        if (!play || static_cast<GJBaseGameLayer*>(play) != this) return GJBaseGameLayer::update(dt);
+        auto& s = Session::get();
+        // Paused in Studio means the whole level stands still
+        GJBaseGameLayer::update(s.replaying ? (s.playing ? dt * s.speed : 0.f) : dt);
+        auto layer = static_cast<StudioPlayLayer*>(play);
+        if (s.replaying) layer->rs_playbackStep();
+        if (layer->m_fields->hitboxes) layer->rs_drawHitboxes();
+        if (layer->m_fields->micLabel) layer->m_fields->micLabel->setVisible(Mic::attempt().recording);
+    }
+
     void handleButton(bool down, int button, bool isPlayer1) {
         if (Session::get().replaying) return;
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
@@ -260,6 +356,7 @@ class $modify(GJBaseGameLayer) {
 class $modify(StudioPauseLayer, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
+        Mic::attempt().pause();
         auto win = CCDirector::sharedDirector()->getWinSize();
         auto menu = CCMenu::create();
         menu->setPosition({0, 0});
