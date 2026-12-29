@@ -2,9 +2,6 @@
 #include <Geode/Geode.hpp>
 #include <array>
 #include <cstdint>
-#include <filesystem>
-#include <string>
-#include <type_traits>
 #include <vector>
 
 struct PlayerFrame {
@@ -48,18 +45,6 @@ struct Session {
 
     static Session& get();
 };
-
-// Works whether Geode hands us a std path or an asp::fs::Path (UTF-8)
-template <class T>
-std::filesystem::path toStdPath(T const& path) {
-    if constexpr (std::is_convertible_v<T const&, std::filesystem::path>) {
-        return path;
-    }
-    else {
-        std::string text(path.string());
-        return std::filesystem::path(std::u8string(text.begin(), text.end()));
-    }
-}
 
 PlayerFrame capture(PlayerObject* player);
 void apply(PlayerObject* player, PlayerFrame const& a, PlayerFrame const& b, float t);

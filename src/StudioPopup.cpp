@@ -30,11 +30,11 @@ static void exportReplay() {
     if (frames.empty()) return toast("Record or clip something first");
     async::spawn(
         file::pick(file::PickMode::SaveFile, pickOptions()),
-        [frames = std::move(frames), level](auto result) {
+        [frames = std::move(frames), level](Result<std::optional<std::filesystem::path>> result) {
             if (result.isErr()) return toast("Could not open the file picker");
             auto chosen = result.unwrap();
             if (!chosen) return;
-            auto path = toStdPath(*chosen);
+            auto path = *chosen;
             if (path.extension().empty()) path += ".rstudio";
             toast(writeReplay(path, level, frames) ? "File saved" : "Could not save file");
         }
@@ -45,13 +45,13 @@ static void importReplay() {
     int level = currentLevel();
     async::spawn(
         file::pick(file::PickMode::OpenFile, pickOptions()),
-        [level](auto result) {
+        [level](Result<std::optional<std::filesystem::path>> result) {
             if (result.isErr()) return toast("Could not open the file picker");
             auto chosen = result.unwrap();
             if (!chosen || currentLevel() != level) return;
             auto& s = Session::get();
             if (s.recording) return toast("Stop recording first");
-            toast(readReplay(toStdPath(*chosen), level, s.frames)
+            toast(readReplay(*chosen, level, s.frames)
                 ? "Loaded" : "Bad file or different level");
             s.original.clear();
             seekReplay(0, true);
