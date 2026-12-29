@@ -24,12 +24,6 @@ static file::FilePickOptions pickOptions() {
     return options;
 }
 
-// The picker returns asp::fs::Path, which holds UTF-8 text
-static std::filesystem::path toStdPath(auto const& picked) {
-    std::string text(picked.string());
-    return std::filesystem::path(std::u8string(text.begin(), text.end()));
-}
-
 static void exportReplay() {
     auto frames = Session::get().frames;
     int level = currentLevel();
