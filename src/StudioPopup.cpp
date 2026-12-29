@@ -30,11 +30,11 @@ static void exportReplay() {
     if (frames.empty()) return toast("Record or clip something first");
     async::spawn(
         file::pick(file::PickMode::SaveFile, pickOptions()),
-        [frames = std::move(frames), level](Result<std::optional<std::filesystem::path>> result) {
+        [frames = std::move(frames), level](Result<std::optional<asp::fs::Path>> result) {
             if (result.isErr()) return toast("Could not open the file picker");
             auto chosen = result.unwrap();
             if (!chosen) return;
-            auto path = *chosen;
+            std::filesystem::path path = chosen->native();
             if (path.extension().empty()) path += ".rstudio";
             toast(writeReplay(path, level, frames) ? "File saved" : "Could not save file");
         }
@@ -45,13 +45,13 @@ static void importReplay() {
     int level = currentLevel();
     async::spawn(
         file::pick(file::PickMode::OpenFile, pickOptions()),
-        [level](Result<std::optional<std::filesystem::path>> result) {
+        [level](Result<std::optional<asp::fs::Path>> result) {
             if (result.isErr()) return toast("Could not open the file picker");
             auto chosen = result.unwrap();
             if (!chosen || currentLevel() != level) return;
             auto& s = Session::get();
             if (s.recording) return toast("Stop recording first");
-            toast(readReplay(*chosen, level, s.frames)
+            toast(readReplay(chosen->native(), level, s.frames)
                 ? "Loaded" : "Bad file or different level");
             s.original.clear();
             seekReplay(0, true);
@@ -122,6 +122,7 @@ public:
         return true;
     }
 };
+
 
 class IconMenu : public Popup {
     CCMenu* m_grid = nullptr;
