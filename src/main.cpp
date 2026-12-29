@@ -23,7 +23,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         CCDrawNode* hitboxes = nullptr;
     };
 
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+     bool init(GJGameLevel* level, bool dontCreateObjects) {
         auto& s = Session::get();
         s.recording = s.replaying = false;
         s.frames.clear();
@@ -31,7 +31,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         s.lastAttempt.clear();
         s.original.clear();
         Mic::get().clear();
-        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
         loadReplay(level->m_levelID.value());
 
         auto draw = CCDrawNode::create();
