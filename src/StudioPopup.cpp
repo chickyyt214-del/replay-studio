@@ -190,6 +190,113 @@ static void shrinkGame(float scale, float lift) {
     }
 }
 
+class MicMenu : public Popup {
+    CCMenu* m_list = nullptr;
+    CCDrawNode* m_meter = nullptr;
+    CCLabelBMFont* m_status = nullptr;
+    int m_page = 0;
+    float m_time = 0;
+    int m_state = 0;  // 0 idle, 1 recording, 2 playing back
+
+    void fill() {
+        m_list->removeAllChildren();
+        auto devices = Mic::devices();
+        int current = Mic::chosenDriver();
+        int count = devices.size();
+        int pages = std::max(1, (count + 3) / 4);
+        m_page = (m_page + pages) % pages;
+        for (int i = m_page * 4; i < count && i < m_page * 4 + 4; i++) {
+            auto [id, name] = devices[i];
+            std::string text = name.size() > 34 ? name.substr(0, 34) + "..." : name;
+            if (id == current) text = "> " + text;
+            addButton(m_list, text.c_str(), 180.f, 190.f - (i % 4) * 27.f, [this, name] {
+                stopAll();
+                Mod::get()->setSavedValue<std::string>("mic-name", name);
+                // Rebuild next frame, not while this button is still running
+                this->scheduleOnce(schedule_selector(MicMenu::redraw), 0.f);
+            });
+        }
+        if (!count) addButton(m_list, "No microphone (Windows only)", 180.f, 150.f, [] {});
+    }
+    void redraw(float) { fill(); }
+
+    // Only one recording per device, so end the others first
+    void stopAll() {
+        Mic::attempt().stop();
+        Mic::get().stop();
+        Mic::test().halt();
+        Mic::test().stop();
+        m_state = 0;
+    }
+    void test() {
+        stopAll();
+        if (!Mic::test().record(0)) return m_status->setString("Could not open the microphone");
+        m_state = 1;
+        m_time = 0;
+    }
+    void update(float dt) override {
+        auto& mic = Mic::test();
+        float level = 0;
+        if (m_state == 1) {
+            m_time += dt;
+            level = mic.level();
+            m_status->setString("Speak or click...");
+            if (m_time >= 3.f) {
+                mic.stop();
+                m_state = 2;
+                m_time = 0;
+            }
+        }
+        else if (m_state == 2) {
+            mic.sync(m_time, true, 1.f);
+            m_time += dt;
+            m_status->setString("Playing back");
+            if (m_time >= mic.length) {
+                mic.halt();
+                m_state = 0;
+                m_status->setString("Press Test again if needed");
+            }
+        }
+        m_meter->clear();
+        auto bar = [this](float width, ccColor4F color) {
+            if (width < 1) return;
+            CCPoint v[] = {{80, 55}, {80 + width, 55}, {80 + width, 65}, {80, 65}};
+            m_meter->drawPolygon(v, 4, color, 0, color);
+        };
+        bar(200.f, {0, 0, 0, .5f});
+        bar(200.f * std::min(level, 1.f), {.2f, .9f, .3f, 1});
+    }
+    void onClose(CCObject* sender) override {
+        stopAll();
+        Popup::onClose(sender);
+    }
+public:
+    bool init() override {
+        if (!Popup::init(360.f, 250.f)) return false;
+        this->setTitle("Microphone");
+        m_list = CCMenu::create();
+        m_list->setPosition({0, 0});
+        m_mainLayer->addChild(m_list);
+        m_meter = CCDrawNode::create();
+        m_mainLayer->addChild(m_meter);
+        m_status = CCLabelBMFont::create("Pick a device, then press Test", "bigFont.fnt");
+        m_status->setScale(.35f);
+        m_status->setPosition({180.f, 80.f});
+        m_mainLayer->addChild(m_status);
+        addButton(m_buttonMenu, "Test (3s)", 180.f, 28.f, [this] { test(); });
+        addButton(m_buttonMenu, "<", 40.f, 28.f, [this] { m_page--; fill(); });
+        addButton(m_buttonMenu, ">", 320.f, 28.f, [this] { m_page++; fill(); });
+        fill();
+        this->scheduleUpdate();
+        handleTouchPriority(this);
+        return true;
+    }
+};
+
+void showMicMenu() {
+    make<MicMenu>()->show();
+}
+
 StudioPopup* StudioPopup::create() {
     return make<StudioPopup>();
 }
@@ -261,6 +368,11 @@ bool StudioPopup::init() {
     row("Exit", 395, 38, [this] {
         Session::get().exitRequested = true;
         this->onClose(nullptr);
+    });
+
+    row("Mic Setup", 70, 13, [this] {
+        Session::get().playing = false;
+        showMicMenu();
     });
 
     s_open = this;

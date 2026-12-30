@@ -2,6 +2,8 @@
 #include <Geode/Geode.hpp>
 #include <Geode/ui/Popup.hpp>
 
+void showMicMenu();
+
 class StudioPopup : public geode::Popup {
     cocos2d::CCDrawNode* m_tracks = nullptr;
     cocos2d::CCLabelBMFont* m_info = nullptr;

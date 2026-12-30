@@ -33,7 +33,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         s.history.clear();
         s.attemptNumber = 0;
         s.original.clear();
-        for (int i = 0; i < 3; i++) Mic::slot(i).clear();
+        for (int i = 0; i < 4; i++) Mic::slot(i).clear();
         if (!PlayLayer::init(level, dontCreateObjects)) return false;
         loadReplay(level->m_levelID.value());
 
@@ -470,6 +470,7 @@ class $modify(StudioPauseLayer, PauseLayer) {
             game->rs_clipLastAttempt();
         });
         add("Attempts", [this] { AttemptsMenu::create(this)->show(); });
+        add("Mic Setup", [] { showMicMenu(); });
         add("Studio", [this, layer] {
             auto game = layer;
             this->onResume(nullptr);

@@ -3,6 +3,9 @@
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <cstring>
 #include <memory>
+#include <algorithm>
+#include <cstdlib>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -13,19 +16,62 @@ struct Mic {
     bool recording = false;
     double start = 0, length = 0;
     int rate = 48000;
+    int driver = 0;
+    int channels = 1;
     double pausedAt = -1;                              // seconds into the take
     std::vector<std::pair<double, double>> gaps;       // game time, seconds to skip
 
     // Never destroyed: FMOD may already be gone when the game exits
-    static Mic& slot(int i) { static Mic* mics = new Mic[3]; return mics[i]; }
+    static Mic& slot(int i) { static Mic* mics = new Mic[4]; return mics[i]; }
     static Mic& get() { return slot(0); }       // timeline audio in Studio
     static Mic& attempt() { return slot(1); }   // attempt being played
     static Mic& last() { return slot(2); }      // last finished attempt
+    static Mic& test() { return slot(3); }      // mic test
+
+    // Connected recording devices as (driver number, name)
+    static std::vector<std::pair<int, std::string>> devices() {
+        std::vector<std::pair<int, std::string>> list;
+#ifdef GEODE_IS_WINDOWS
+        auto system = FMODAudioEngine::sharedEngine()->m_system;
+        int drivers = 0, connected = 0;
+        system->getRecordNumDrivers(&drivers, &connected);
+        for (int i = 0; i < drivers; i++) {
+            char name[256] = {};
+            FMOD_DRIVER_STATE state = 0;
+            system->getRecordDriverInfo(i, name, sizeof(name), nullptr, nullptr, nullptr, nullptr, &state);
+            if (state & FMOD_DRIVER_STATE_CONNECTED) list.push_back({i, name});
+        }
+#endif
+        return list;
+    }
+    // The saved choice, or the first device if it is unplugged
+    static int chosenDriver() {
+        auto wanted = geode::Mod::get()->getSavedValue<std::string>("mic-name");
+        auto list = devices();
+        for (auto const& [id, name] : list)
+            if (name == wanted) return id;
+        return list.empty() ? -1 : list.front().first;
+    }
+    // Loudness of the newest samples, 0 to 1
+    float level() {
+        if (!recording || !sound) return 0.f;
+        unsigned int now = static_cast<unsigned int>(position() * rate);
+        unsigned int count = std::min(now, 1024u);
+        if (!count) return 0.f;
+        void *a = nullptr, *b = nullptr;
+        unsigned int sizeA = 0, sizeB = 0;
+        if (sound->lock((now - count) * channels * 2, count * channels * 2, &a, &b, &sizeA, &sizeB) != FMOD_OK) return 0.f;
+        int peak = 0;
+        auto samples = static_cast<short*>(a);
+        for (unsigned int i = 0; i < sizeA / 2; i++) peak = std::max(peak, std::abs(static_cast<int>(samples[i])));
+        sound->unlock(a, b, sizeA, sizeB);
+        return peak / 32768.f;
+    }
 
     double position() {
         unsigned int samples = 0;
 #ifdef GEODE_IS_WINDOWS
-        FMODAudioEngine::sharedEngine()->m_system->getRecordPosition(0, &samples);
+        FMODAudioEngine::sharedEngine()->m_system->getRecordPosition(driver, &samples);
 #endif
         return static_cast<double>(samples) / rate;
     }
@@ -41,14 +87,15 @@ struct Mic {
     bool record(double at) {
 #ifdef GEODE_IS_WINDOWS
         auto system = FMODAudioEngine::sharedEngine()->m_system;
-        int drivers = 0, connected = 0, channels = 1;
-        system->getRecordNumDrivers(&drivers, &connected);
-        if (connected < 1) return false;
         halt();
         stop();
-        system->getRecordDriverInfo(0, nullptr, 0, nullptr, &rate, nullptr, &channels, nullptr);
+        int chosen = chosenDriver();
+        if (chosen < 0) return false;
+        int oldChannels = channels, oldRate = rate;
+        driver = chosen;
+        system->getRecordDriverInfo(driver, nullptr, 0, nullptr, &rate, nullptr, &channels, nullptr);
         // Reuse the buffer unless another take still needs it
-        if (!sound || sound.use_count() > 1) {
+        if (!sound || sound.use_count() > 1 || channels != oldChannels || rate != oldRate) {
             FMOD_CREATESOUNDEXINFO info{};
             info.cbsize = sizeof(info);
             info.numchannels = channels;
@@ -59,7 +106,7 @@ struct Mic {
             if (system->createSound(nullptr, FMOD_OPENUSER | FMOD_LOOP_OFF, &info, &made) != FMOD_OK) return false;
             sound = std::shared_ptr<FMOD::Sound>(made, [](FMOD::Sound* s) { s->release(); });
         }
-        if (system->recordStart(0, sound.get(), false) != FMOD_OK) return false;
+        if (system->recordStart(driver, sound.get(), false) != FMOD_OK) return false;
         start = at;
         length = 0;
         gaps.clear();
@@ -83,9 +130,9 @@ struct Mic {
         if (!recording) return;
         auto system = FMODAudioEngine::sharedEngine()->m_system;
         bool on = false;
-        system->isRecording(0, &on);
+        system->isRecording(driver, &on);
         length = on ? position() : 180.0;
-        system->recordStop(0);
+        system->recordStop(driver);
         recording = false;
 #endif
     }
