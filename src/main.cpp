@@ -1,6 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
+#include <Geode/modify/EndLevelLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
 #include <Geode/binding/MusicDownloadManager.hpp>
@@ -31,6 +32,8 @@ class $modify(StudioPlayLayer, PlayLayer) {
         s.attempt.clear();
         s.lastAttempt.clear();
         s.history.clear();
+        s.recent.clear();
+        s.voices.clear();
         s.attemptNumber = 0;
         s.original.clear();
         for (int i = 0; i < 4; i++) Mic::slot(i).clear();
@@ -55,6 +58,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         auto& s = Session::get();
         rs_stopReplay();
         s.frames.clear();
+        s.voices.clear();
         this->resetLevel();
         s.recording = true;
         notify("Recording");
@@ -87,9 +91,55 @@ class $modify(StudioPlayLayer, PlayLayer) {
         Mic::attempt().stop();
         s.frames = picked.frames;
         Mic::get().copy(picked.voice);
+        s.voices.clear();
         s.original.clear();
         saveReplay(m_level->m_levelID.value());
         rs_openStudio();
+    }
+
+    void rs_clipFiveMinutes() {
+        auto& s = Session::get();
+        // Take the running attempt too, right up to this button press
+        if (!s.replaying) {
+            s.commitAttempt();
+            s.attemptDone = true;
+        }
+        rs_stopRecording();
+        rs_stopReplay();
+        auto list = s.recent;  // copy: resets can change it
+        if (list.empty()) return notify("Nothing to clip yet");
+
+        s.frames.clear();
+        s.voices.clear();
+        s.original.clear();
+        Mic::attempt().stop();
+        Mic::get().clear();
+        double base = 0;
+        for (auto const& part : list) {
+            for (auto frame : part.frames) {
+                frame.base = static_cast<float>(base);
+                frame.time += frame.base;
+                s.frames.push_back(frame);
+            }
+            if (part.voice.sound) {
+                Mic voice = part.voice;
+                voice.start += static_cast<float>(base);
+                for (auto& gap : voice.gaps) gap.first += static_cast<float>(base);
+                s.voices.push_back({static_cast<float>(base), voice});
+            }
+            base = s.frames.back().time + .05;
+        }
+        saveReplay(m_level->m_levelID.value());
+        rs_openStudio();
+    }
+
+    // The voice that belongs to the attempt being shown
+    void rs_useVoice(float base) {
+        auto& s = Session::get();
+        if (s.voices.empty() || Mic::get().recording) return;
+        for (auto const& [start, voice] : s.voices)
+            if (start == base) return Mic::get().copy(voice);
+        Mic::get().clear();
     }
 
     void rs_clipLastAttempt() {
@@ -102,6 +152,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         Mic::attempt().stop();
         Mic::get().copy(s.lastAttempt.empty() ? Mic::attempt() : Mic::last());
         s.frames = clip;
+        s.voices.clear();
         s.original.clear();
         saveReplay(m_level->m_levelID.value());
         rs_openStudio();
@@ -138,6 +189,8 @@ class $modify(StudioPlayLayer, PlayLayer) {
         s.exitRequested = false;
         s.speed = 1.f;
         s.cursor = s.frames.front().time;
+        s.playBase = s.frames.front().base;
+        rs_useVoice(s.playBase);
         s.iconsDirty = true;
         s.songPending = true;
         this->resetLevel();
@@ -169,7 +222,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         if (!trail || at(index).mode != 4) return;
 
         std::vector<CCPoint> points{{at(index).x, at(index).y}};
-        for (int i = index - 1; i >= 0 && at(i).mode == 4; i--) {
+        for (int i = index - 1; i >= 0 && at(i).mode == 4 && frames[i].base == frames[index].base; i--) {
             CCPoint next{at(i).x, at(i).y};
             auto last = points.back();
             if (std::abs(last.x - next.x) > 60.f || std::abs(last.y - next.y) > 60.f) break;
@@ -202,6 +255,15 @@ class $modify(StudioPlayLayer, PlayLayer) {
         auto const& b = next == s.frames.end() ? s.frames.back() : *next;
         auto const& a = next == s.frames.begin() ? s.frames.front() : *(next - 1);
         float t = b.time > a.time ? std::clamp((time - a.time) / (b.time - a.time), 0.0, 1.0) : 0.f;
+        if (a.base != b.base) t = 0.f;
+        // A new attempt on a joined timeline: restart the level like it did
+        if (a.base != s.playBase) {
+            s.playBase = a.base;
+            rs_quietReset();
+            rs_useVoice(a.base);
+            s.songPending = true;
+            s.iconsDirty = true;
+        }
 
         apply(m_player1, a.p1, b.p1, t);
         if (m_player2) {
@@ -227,7 +289,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
                 std::string path = MusicDownloadManager::sharedState()->pathForSong(s.songID);
                 audio->playMusic(path, false, 0.f, 0);
             }
-            float offset = m_levelSettings->m_songOffset + static_cast<float>(time);
+            float offset = m_levelSettings->m_songOffset + static_cast<float>(time - a.base);
             audio->setMusicTimeMS(static_cast<unsigned>(std::max(0.f, offset) * 1000), true, 0);
         }
         audio->m_backgroundMusicChannel->setPaused(!s.playing);
@@ -333,14 +395,14 @@ class $modify(StudioPlayLayer, PlayLayer) {
         if (Session::get().replaying && object != m_anticheatSpike) return;
         PlayLayer::destroyPlayer(player, object);
         if (object != m_anticheatSpike && player->m_isDead) {
-            Session::get().finishAttempt();
+            Session::get().attemptDone = true;
             rs_stopRecording();
         }
     }
 
     void levelComplete() {
         if (Session::get().replaying) return;
-        Session::get().finishAttempt();
+        Session::get().attemptDone = true;
         rs_stopRecording();
         PlayLayer::levelComplete();
     }
@@ -477,6 +539,11 @@ class $modify(StudioPauseLayer, PauseLayer) {
             this->onResume(nullptr);
             game->rs_clipLastAttempt();
         });
+        add("Clip +5min", [this, layer] {
+            auto game = layer;
+            this->onResume(nullptr);
+            game->rs_clipFiveMinutes();
+        });
         add("Attempts", [this] { AttemptsMenu::create(this)->show(); });
         add("Mic Setup", [] { showMicMenu(); });
         add("Studio", [this, layer] {
@@ -489,6 +556,27 @@ class $modify(StudioPauseLayer, PauseLayer) {
             this->onResume(nullptr);
             game->rs_stopReplay();
         });
+    }
+};
+
+class $modify(EndLevelLayer) {
+    void customSetup() {
+        EndLevelLayer::customSetup();
+        auto win = CCDirector::sharedDirector()->getWinSize();
+        auto menu = CCMenu::create();
+        menu->setPosition({0, 0});
+        m_mainLayer->addChild(menu, 20);
+
+        auto sprite = ButtonSprite::create("Clip +5min");
+        sprite->setScale(.55f);
+        auto button = CCMenuItemExt::createSpriteExtra(sprite, [this](auto) {
+            auto game = static_cast<StudioPlayLayer*>(PlayLayer::get());
+            if (!game) return;
+            this->onReplay(nullptr);  // closes the end screen
+            game->rs_clipFiveMinutes();
+        });
+        button->setPosition({win.width - 55, win.height / 2});
+        menu->addChild(button);
     }
 };
 

@@ -1,6 +1,7 @@
 #pragma once
 #include <Geode/Geode.hpp>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -20,12 +21,19 @@ struct Frame {
     PlayerFrame p1, p2;
     uint8_t dual = 0;
     float camX = 0, camY = 0, layerX = 0, layerY = 0, zoom = 1;
+    float base = 0;   // where this frame's attempt starts on a joined timeline
 };
 
 struct Attempt {
     std::vector<Frame> frames;
     Mic voice;
     int number = 0;
+};
+
+struct RecentAttempt {
+    std::vector<Frame> frames;
+    Mic voice;
+    std::chrono::steady_clock::time_point ended;
 };
 
 struct Session {
@@ -46,6 +54,9 @@ struct Session {
     std::vector<Frame> lastAttempt;
     std::deque<Attempt> history;   // newest first
     int attemptNumber = 0;
+    std::deque<RecentAttempt> recent;           // oldest first, for Clip +5min
+    std::vector<std::pair<float, Mic>> voices;  // one per joined attempt
+    float playBase = 0;
     bool attemptDone = false;      // set after death or completion until reset
 
     void commitAttempt() {
@@ -53,9 +64,23 @@ struct Session {
             lastAttempt = std::move(attempt);
             Mic::last().copy(Mic::attempt().compact());
             Mic::attempt().length = 0;
+            if (Mic::last().sound) {
+                while (lastAttempt.back().time < Mic::last().end()) {
+                    Frame hold = lastAttempt.back();
+                    hold.time += 1.0 / 60.0;
+                    lastAttempt.push_back(hold);
+                }
+            }
             history.push_front({lastAttempt, Mic::last(), ++attemptNumber});
             auto limit = geode::Mod::get()->getSettingValue<int64_t>("attempt-history");
             while (history.size() > static_cast<size_t>(limit)) history.pop_back();
+
+            using namespace std::chrono;
+            auto now = steady_clock::now();
+            auto length = duration_cast<steady_clock::duration>(duration<double>(lastAttempt.back().time));
+            recent.push_back({lastAttempt, Mic::last(), now});
+            // Keep the newest attempt and whatever ended in the 5 minutes before it
+            while (recent.size() > 1 && recent.front().ended < now - length - minutes(5)) recent.pop_front();
         }
         attempt.clear();
     }

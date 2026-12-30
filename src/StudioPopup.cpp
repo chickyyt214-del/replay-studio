@@ -53,6 +53,7 @@ static void importReplay() {
             if (s.recording) return toast("Stop recording first");
             toast(readReplay(toStdPath(*chosen), level, s.frames)
                 ? "Loaded" : "Bad file or different level");
+            s.voices.clear();
             s.original.clear();
             seekReplay(0, true);
         }
@@ -517,6 +518,9 @@ void StudioPopup::update(float) {
     m_tracks->clear();
     bar(LEFT, 121, LEFT + WIDTH, 139, {.2f, .4f, .65f, 1});         // footage
     bar(x(m_in), 135, x(m_out), 139, {1, .85f, .2f, 1});            // in/out selection
+    for (size_t i = 1; i < s.frames.size(); i++)                    // attempt borders
+        if (s.frames[i].base != s.frames[i - 1].base)
+            bar(x(s.frames[i].time), 121, x(s.frames[i].time) + 1.5f, 135, {1, 1, 1, .8f});
     bar(LEFT, 103, LEFT + WIDTH, 117, {.2f, .55f, .35f, 1});        // song
     double micEnd = mic.recording ? s.cursor : mic.end();
     if (mic.sound) bar(x(mic.start), 95, x(micEnd), 102, {1, .5f, .1f, 1});

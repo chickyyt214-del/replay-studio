@@ -103,7 +103,7 @@ static std::filesystem::path replayPath(int levelID) {
 
 bool writeReplay(std::filesystem::path const& path, int levelID, std::vector<Frame> const& frames) {
     std::ofstream out(path, std::ios::binary);
-    uint32_t magic = 0x32545352, count = frames.size();  // "RST2"
+    uint32_t magic = 0x33545352, count = frames.size();  // "RST3"
     out.write(reinterpret_cast<char const*>(&magic), sizeof(magic));
     out.write(reinterpret_cast<char const*>(&levelID), sizeof(levelID));
     out.write(reinterpret_cast<char const*>(&count), sizeof(count));
@@ -119,7 +119,7 @@ bool readReplay(std::filesystem::path const& path, int levelID, std::vector<Fram
     in.read(reinterpret_cast<char*>(&magic), sizeof(magic));
     in.read(reinterpret_cast<char*>(&id), sizeof(id));
     in.read(reinterpret_cast<char*>(&count), sizeof(count));
-    if (!in || magic != 0x32545352 || id != levelID) return false;
+    if (!in || magic != 0x33545352 || id != levelID) return false;
     if (count == 0 || count > 2'000'000) return false;
     std::vector<Frame> loaded(count);
     if (!in.read(reinterpret_cast<char*>(loaded.data()), count * sizeof(Frame))) return false;
