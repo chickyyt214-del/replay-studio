@@ -181,6 +181,40 @@ public:
 };
 
 static constexpr float LEFT = 60.f, WIDTH = 365.f;
+
+static int saved(char const* key, int fallback) {
+    return static_cast<int>(Mod::get()->getSavedValue<int64_t>(key, fallback));
+}
+
+class VolumeMenu : public Popup {
+    void addSetting(char const* name, char const* key, char const* unit,
+                    int fallback, int step, int low, int high, float y) {
+        auto label = CCLabelBMFont::create("", "bigFont.fnt");
+        label->setPosition({150.f, y});
+        m_mainLayer->addChild(label);
+        auto show = [label, name, key, unit, fallback] {
+            label->setString(fmt::format("{}: {}{}", name, saved(key, fallback), unit).c_str());
+            label->limitLabelWidth(180.f, .45f, .1f);
+        };
+        for (int dir : {-1, 1}) {
+            addButton(m_buttonMenu, dir < 0 ? "-" : "+", dir < 0 ? 35.f : 265.f, y, [=] {
+                int value = std::clamp(saved(key, fallback) + dir * step, low, high);
+                Mod::get()->setSavedValue<int64_t>(key, value);
+                show();
+            });
+        }
+        show();
+    }
+public:
+    bool init() override {
+        if (!Popup::init(300.f, 180.f)) return false;
+        this->setTitle("Volume");
+        addSetting("Mic", "mic-volume", "%", 100, 10, 0, 300, 120.f);
+        addSetting("Level", "level-volume", "%", 100, 10, 0, 200, 80.f);
+        addSetting("Mic delay", "mic-delay", " ms", 0, 10, -500, 500, 40.f);
+        return true;
+    }
+};
 static constexpr float PREVIEW = .52f, LIFT = 74.f;  // size and height of the video window
 
 static void shrinkGame(float scale, float lift) {
@@ -375,6 +409,8 @@ bool StudioPopup::init() {
         showMicMenu();
     });
 
+    row("Volume", 340, 13, [] { make<VolumeMenu>()->show(); });
+
     s_open = this;
     m_last = Session::get().cursor;
     PlatformToolbox::showCursor();
@@ -467,7 +503,8 @@ void StudioPopup::update(float) {
     if (mic.recording && !s.playing) mic.stop();
     if (std::abs(s.cursor - m_last) > .25) mic.halt();
     m_last = s.cursor;
-    mic.sync(s.cursor, s.playing, s.speed);
+    mic.sync(s.cursor, s.playing, s.speed, saved("mic-volume", 100) / 100.f,
+        saved("mic-delay", 0) / 1000.0);
 
     auto x = [&](double t) {
         return LEFT + WIDTH * static_cast<float>(std::clamp((t - start) / length, 0.0, 1.0));

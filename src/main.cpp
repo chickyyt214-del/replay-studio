@@ -150,6 +150,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         auto channel = FMODAudioEngine::sharedEngine()->m_backgroundMusicChannel;
         channel->setPaused(false);
         channel->setPitch(1.f);
+        channel->setVolume(FMODAudioEngine::sharedEngine()->m_musicVolume);
         for (auto p : {m_player1, m_player2}) {
             if (!p) continue;
             auto saved = s.icons;
@@ -231,6 +232,8 @@ class $modify(StudioPlayLayer, PlayLayer) {
         }
         audio->m_backgroundMusicChannel->setPaused(!s.playing);
         audio->m_backgroundMusicChannel->setPitch(s.speed);
+        float level = Mod::get()->getSavedValue<int64_t>("level-volume", 100) / 100.f;
+        audio->m_backgroundMusicChannel->setVolume(audio->m_musicVolume * level);
     }
 
     void rs_drawQuad(CCPoint center, float w, float h, float degrees, ccColor4F color) {
@@ -345,6 +348,11 @@ class $modify(StudioPlayLayer, PlayLayer) {
     void onQuit() {
         auto& s = Session::get();
         rs_stopRecording();
+        if (s.replaying) {
+            auto audio = FMODAudioEngine::sharedEngine();
+            audio->m_backgroundMusicChannel->setPitch(1.f);
+            audio->m_backgroundMusicChannel->setVolume(audio->m_musicVolume);
+        }
         s.replaying = false;
         Mic::attempt().stop();
         PlayLayer::onQuit();

@@ -178,18 +178,30 @@ struct Mic {
         channel = nullptr;
         recording = false;
     }
-    void sync(double time, bool playing, float speed) {
-        if (!sound || recording || !playing || time < start || time >= end()) return halt();
+    // delay: seconds the voice is moved later (negative = earlier)
+    void sync(double time, bool playing, float speed, float volume = 1.f, double delay = 0) {
+        if (!sound || recording || !playing || time < start) return halt();
+        double offset = time - start - delay;
+        for (auto const& gap : gaps)
+            if (gap.first <= time) offset += gap.second;
+        if (offset < 0 || offset >= length) return halt();
+        unsigned int wanted = static_cast<unsigned int>(offset * 1000);
+
         if (!channel) {
-            double offset = time - start;
-            for (auto const& gap : gaps)
-                if (gap.first <= time) offset += gap.second;
             auto system = FMODAudioEngine::sharedEngine()->m_system;
             if (system->playSound(sound.get(), nullptr, true, &channel) != FMOD_OK) return;
-            channel->setPosition(static_cast<unsigned>(offset * 1000), FMOD_TIMEUNIT_MS);
+            channel->setPosition(wanted, FMOD_TIMEUNIT_MS);
             channel->setPaused(false);
         }
+        else {
+            // The audio clock and the game clock drift apart, so correct it
+            unsigned int now = 0;
+            channel->getPosition(&now, FMOD_TIMEUNIT_MS);
+            if (std::abs(static_cast<int>(now) - static_cast<int>(wanted)) > 60)
+                channel->setPosition(wanted, FMOD_TIMEUNIT_MS);
+        }
         channel->setPitch(speed);
+        channel->setVolume(volume);
     }
     void clear() {
         halt();
