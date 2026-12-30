@@ -8,7 +8,7 @@
     },
     "id": "kubbelina.replay-studio",
     "name": "Replay Studio",
-    "version": "v1.4.1",
+    "version": "v1.4.2",
     "developer": "Kubbelina",
     "description": "Record, edit and replay your attempts with hitboxes, song and icon swaps, and mic audio.",
     "settings": {
