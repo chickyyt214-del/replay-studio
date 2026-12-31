@@ -57,6 +57,7 @@ struct Session {
     std::deque<RecentAttempt> recent;           // oldest first, for Clip +5min
     std::vector<std::pair<float, Mic>> voices;  // one per joined attempt
     float playBase = 0;
+    bool exportRequested = false, exporting = false;
     bool attemptDone = false;      // set after death or completion until reset
 
     void commitAttempt() {

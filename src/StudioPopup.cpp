@@ -373,7 +373,7 @@ bool StudioPopup::init() {
     m_tracks = CCDrawNode::create();
     m_mainLayer->addChild(m_tracks, 1);
     m_song = label("", 242, 110);
-    label("Gear: settings and keys", 220, 10);
+    
     auto gear = CCSprite::createWithSpriteFrameName("GJ_optionsBtn_001.png");
     gear->setScale(.35f);
     auto gearButton = CCMenuItemExt::createSpriteExtra(gear, [](auto) {
@@ -411,6 +411,17 @@ bool StudioPopup::init() {
     });
 
     row("Volume", 340, 13, [] { make<VolumeMenu>()->show(); });
+
+    row("Export Video", 210, 13, [this] {
+#ifdef GEODE_IS_WINDOWS
+        Mic::get().stop();
+        Mic::get().halt();
+        Session::get().exportRequested = true;
+        this->onClose(nullptr);
+#else
+        toast("Windows only");
+#endif
+    });
 
     s_open = this;
     m_last = Session::get().cursor;

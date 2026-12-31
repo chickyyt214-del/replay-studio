@@ -10,6 +10,8 @@
 #include "Replay.hpp"
 #include "StudioPopup.hpp"
 #include "Mic.hpp"
+#include "Export.hpp"
+#include <Geode/modify/CCEGLView.hpp>
 #include <Geode/loader/GameEvent.hpp>
 #include <Geode/loader/SettingV3.hpp>
 
@@ -247,7 +249,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
             return rs_stopReplay();
         }
         double end = s.frames.back().time;
-        if (s.playing) s.cursor = std::min(end, s.cursor + CCDirector::sharedDirector()->getDeltaTime() * s.speed);
+        if (s.playing) s.cursor = std::min(end, s.cursor + (s.exporting ? 1.0 / 60 : CCDirector::sharedDirector()->getDeltaTime() * s.speed));
         if (s.cursor >= end) s.playing = false;
         double time = s.cursor;
         auto next = std::upper_bound(s.frames.begin(), s.frames.end(), time,
@@ -295,7 +297,7 @@ class $modify(StudioPlayLayer, PlayLayer) {
         audio->m_backgroundMusicChannel->setPaused(!s.playing);
         audio->m_backgroundMusicChannel->setPitch(s.speed);
         float level = Mod::get()->getSavedValue<int64_t>("level-volume", 100) / 100.f;
-        audio->m_backgroundMusicChannel->setVolume(audio->m_musicVolume * level);
+        audio->m_backgroundMusicChannel->setVolume(s.exporting ? 0.f : audio->m_musicVolume * level);
     }
 
     void rs_drawQuad(CCPoint center, float w, float h, float degrees, ccColor4F color) {
@@ -416,6 +418,9 @@ class $modify(StudioPlayLayer, PlayLayer) {
             audio->m_backgroundMusicChannel->setVolume(audio->m_musicVolume);
         }
         s.replaying = false;
+#ifdef GEODE_IS_WINDOWS
+        if (s.exporting) exporter::finish(m_level, m_levelSettings->m_songOffset);
+#endif
         Mic::attempt().stop();
         PlayLayer::onQuit();
     }
@@ -427,7 +432,18 @@ class $modify(GJBaseGameLayer) {
         if (!play || static_cast<GJBaseGameLayer*>(play) != this) return GJBaseGameLayer::update(dt);
         auto& s = Session::get();
         // Paused in Studio means the whole level stands still
-        GJBaseGameLayer::update(s.replaying ? (s.playing ? dt * s.speed : 0.f) : dt);
+        if (s.exportRequested) {
+            s.exportRequested = false;
+#ifdef GEODE_IS_WINDOWS
+            if (s.replaying && exporter::begin(play->m_level->m_levelID.value())) {
+                s.speed = 1.f;
+                s.playing = true;
+                seekReplay(s.frames.front().time, true);
+                s.exporting = true;
+            }
+#endif
+        }
+        GJBaseGameLayer::update(s.exporting ? 1.f / 60 : s.replaying ? (s.playing ? dt * s.speed : 0.f) : dt);
         auto layer = static_cast<StudioPlayLayer*>(play);
         if (s.replaying) layer->rs_playbackStep();
         if (layer->m_fields->hitboxes) layer->rs_drawHitboxes();
@@ -504,10 +520,29 @@ public:
     }
 };
 
+#ifdef GEODE_IS_WINDOWS
+class $modify(CCEGLView) {
+    void swapBuffers() {
+        auto& s = Session::get();
+        auto play = PlayLayer::get();
+        if (s.exporting && play) {
+            bool ok = exporter::capture();
+            if (!ok || s.cursor >= s.frames.back().time)
+                exporter::finish(play->m_level, play->m_levelSettings->m_songOffset);
+        }
+        CCEGLView::swapBuffers();
+    }
+};
+#endif
+
 class $modify(StudioPauseLayer, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
         Mic::attempt().pause();
+#ifdef GEODE_IS_WINDOWS
+        if (Session::get().exporting && PlayLayer::get())
+            exporter::finish(PlayLayer::get()->m_level, PlayLayer::get()->m_levelSettings->m_songOffset);
+#endif
         auto win = CCDirector::sharedDirector()->getWinSize();
         auto menu = CCMenu::create();
         menu->setPosition({0, 0});
