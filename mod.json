@@ -8,7 +8,7 @@
     },
     "id": "kubbelina.replay-studio",
     "name": "Replay Studio",
-    "version": "v1.4.8",
+    "version": "v1.4.81",
     "developer": "Kubbelina",
     "description": "Record an attempt, then replay it with hitboxes, different saved songs and different icons.",
     "settings": {
