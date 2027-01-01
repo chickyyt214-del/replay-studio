@@ -425,7 +425,9 @@ bool StudioPopup::init() {
 
     s_open = this;
     m_last = Session::get().cursor;
+#ifdef GEODE_IS_DESKTOP
     PlatformToolbox::showCursor();
+#endif
     this->scheduleUpdate();
     return true;
 }
@@ -552,6 +554,8 @@ void StudioPopup::onClose(CCObject* sender) {
     Mic::get().halt();
     s_open = nullptr;
     shrinkGame(1.f, 0.f);
+#ifdef GEODE_IS_DESKTOP
     PlatformToolbox::hideCursor();
+#endif
     Popup::onClose(sender);
 }
